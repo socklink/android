@@ -26,12 +26,17 @@ class CameraStreamServer(
     private val height: Int = 480,
     private val targetFps: Int = 30,
     private val rotation: Int = 0,
-    private val onStarted: (Int) -> Unit,
+    /** Only these peers may connect (the connected desktop, or loopback for ADB). */
+    private val isAllowedPeer: (java.net.InetAddress) -> Boolean,
+    private val onStarted: (port: Int, token: String) -> Unit,
     private val onStopped: () -> Unit
 ) {
     companion object {
         private const val TAG = "CameraStreamServer"
     }
+
+    /** Secret the desktop must send as the request path (`GET /<token>`). */
+    private val token: String = StreamAuth.newToken()
 
     private var serverSocket: ServerSocket? = null
     private val clients = ConcurrentHashMap.newKeySet<ClientHandler>()
@@ -58,7 +63,7 @@ class CameraStreamServer(
                 serverSocket = server
                 val port = server.localPort
                 Log.i(TAG, "MJPEG Server started on port $port")
-                onStarted(port)
+                onStarted(port, token)
 
                 while (isRunning) {
                     val socket = server.accept()
@@ -278,14 +283,22 @@ class CameraStreamServer(
                 socket.tcpNoDelay = true
                 socket.sendBufferSize = 524288
                 socket.soTimeout = 5000
+                if (!isAllowedPeer(socket.inetAddress)) {
+                    Log.w(TAG, "Rejected connection from unexpected address")
+                    socket.close()
+                    return@Thread
+                }
                 val input = socket.getInputStream().bufferedReader()
-                val line = input.readLine() ?: return@Thread
-                if (line.startsWith("GET")) {
+                val line = StreamAuth.readLineLimited(input, 512) ?: return@Thread
+                val path = line.removePrefix("GET /").substringBefore(' ')
+                if (line.startsWith("GET /") && StreamAuth.matches(path, token)) {
                     socket.soTimeout = 0
                     val client = ClientHandler(socket)
                     clients.add(client)
                     Log.i(TAG, "Client connected: ${socket.remoteSocketAddress}. Active clients: ${clients.size}")
                 } else {
+                    Log.w(TAG, "Rejected unauthenticated stream request")
+                    try { socket.getOutputStream().write("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray()) } catch (_: Exception) {}
                     socket.close()
                 }
             } catch (e: Exception) {

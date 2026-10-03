@@ -15,12 +15,17 @@ class MicStreamServer(
     private val sampleRate: Int = 44100,
     private val channels: Int = 1,
     private val enableNoiseSuppressor: Boolean = true,
-    private val onStarted: (Int) -> Unit,
+    /** Only these peers may connect (the connected desktop, or loopback for ADB). */
+    private val isAllowedPeer: (java.net.InetAddress) -> Boolean,
+    private val onStarted: (port: Int, token: String) -> Unit,
     private val onStopped: () -> Unit
 ) {
     companion object {
         private const val TAG = "MicStreamServer"
     }
+
+    /** Secret the desktop must send as the first line after connecting. */
+    private val token: String = StreamAuth.newToken()
 
     private var serverSocket: ServerSocket? = null
     private var isRunning = false
@@ -97,13 +102,35 @@ class MicStreamServer(
                 serverSocket = server
                 val port = server.localPort
                 Log.i(TAG, "MicStreamServer bound to port $port")
-                onStarted(port)
+                onStarted(port, token)
 
                 while (isRunning) {
                     val socket = server.accept()
-                    socket.tcpNoDelay = true
-                    activeClients.add(socket)
-                    Log.i(TAG, "Client connected to MicStreamServer: ${socket.remoteSocketAddress}")
+                    // Authenticate off the accept loop so a silent client cannot stall it.
+                    Thread {
+                        try {
+                            if (!isAllowedPeer(socket.inetAddress)) {
+                                Log.w(TAG, "Rejected connection from unexpected address")
+                                socket.close()
+                                return@Thread
+                            }
+                            socket.soTimeout = 3000
+                            val presented = StreamAuth.readLineLimited(
+                                socket.getInputStream().bufferedReader(), 128
+                            )
+                            if (presented == null || !StreamAuth.matches(presented, token)) {
+                                Log.w(TAG, "Rejected unauthenticated mic client")
+                                socket.close()
+                                return@Thread
+                            }
+                            socket.soTimeout = 0
+                            socket.tcpNoDelay = true
+                            activeClients.add(socket)
+                            Log.i(TAG, "Authenticated client connected to MicStreamServer")
+                        } catch (_: Exception) {
+                            try { socket.close() } catch (_: Exception) {}
+                        }
+                    }.start()
                 }
             } catch (e: Exception) {
                 Log.i(TAG, "Server socket closed: ${e.message}")

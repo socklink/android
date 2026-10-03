@@ -57,6 +57,7 @@ class SyncService : Service() {
     private var lastAudioIp: String? = null
     private var lastAudioPort: Int? = null
     private var lastAudioDeviceId: String? = null
+    private var lastAudioToken: String? = null
     private var screenshotObserver: ScreenshotObserver? = null
     private var isScreenshotSyncEnabled = false
 
@@ -251,8 +252,9 @@ class SyncService : Service() {
                 val ip = lastAudioIp
                 val port = lastAudioPort
                 val deviceId = lastAudioDeviceId
-                if (isAudioStreaming && ip != null && port != null && deviceId != null) {
-                    startAudioStream(ip, port, deviceId)
+                val audioToken = lastAudioToken
+                if (isAudioStreaming && ip != null && port != null && deviceId != null && audioToken != null) {
+                    startAudioStream(ip, port, deviceId, audioToken)
                 }
                 return START_STICKY
             }
@@ -390,11 +392,12 @@ class SyncService : Service() {
             height = height,
             targetFps = fps,
             rotation = rotation,
-            onStarted = { port ->
+            isAllowedPeer = { addr -> addr.isLoopbackAddress || connector.isConnectedPeerAddress(addr.hostAddress) },
+            onStarted = { port, token ->
                 val app = application as SyncApp
                 app.isCameraStreaming = true
                 app.cameraStreamingPort = port
-                connector.sendCameraStreamStarted(port, useAdb)
+                connector.sendCameraStreamStarted(port, useAdb, token)
                 val statusMsg = if (useAdb) {
                     "Camera streaming active via ADB on port $port"
                 } else {
@@ -455,11 +458,12 @@ class SyncService : Service() {
             sampleRate = sampleRate,
             channels = channels,
             enableNoiseSuppressor = noiseSuppressor,
-            onStarted = { port ->
+            isAllowedPeer = { addr -> addr.isLoopbackAddress || connector.isConnectedPeerAddress(addr.hostAddress) },
+            onStarted = { port, token ->
                 val app = application as SyncApp
                 app.isMicStreaming = true
                 app.micStreamingPort = port
-                connector.sendMicStreamStarted(port, sampleRate, channels, useAdb)
+                connector.sendMicStreamStarted(port, sampleRate, channels, useAdb, token)
                 val statusMsg = if (useAdb) {
                     "Microphone streaming active via ADB on port $port"
                 } else {
@@ -515,19 +519,21 @@ class SyncService : Service() {
         }
     }
 
-    private fun startAudioStream(ip: String, port: Int, deviceId: String) {
+    private fun startAudioStream(ip: String, port: Int, deviceId: String, token: String) {
         stopAudioStream()
         isAudioStreaming = true
         lastAudioIp = ip
         lastAudioPort = port
         lastAudioDeviceId = deviceId
+        lastAudioToken = token
         
         audioStreamThread = Thread {
             var urlConnection: java.net.HttpURLConnection? = null
             var inputStream: java.io.InputStream? = null
             try {
-                android.util.Log.i("SyncService", "Starting audio stream from http://$ip:$port/")
-                val url = java.net.URL("http://$ip:$port/")
+                android.util.Log.i("SyncService", "Starting audio stream from $ip:$port")
+                // The desktop only serves requests whose path is the one-time stream token.
+                val url = java.net.URL("http://$ip:$port/$token")
                 urlConnection = url.openConnection() as java.net.HttpURLConnection
                 urlConnection.connectTimeout = 5000
                 urlConnection.readTimeout = 5000
@@ -773,7 +779,12 @@ class SyncService : Service() {
                 prefs.edit().putBoolean("audio_stream_enabled_${event.device.deviceId}", event.enabled).apply()
                 
                 if (event.enabled) {
-                    startAudioStream(event.device.ip, event.port, event.device.deviceId)
+                    val streamToken = event.token
+                    if (streamToken != null) {
+                        startAudioStream(event.device.ip, event.port, event.device.deviceId, streamToken)
+                    } else {
+                        android.util.Log.w("SyncService", "Audio stream info without token; ignoring")
+                    }
                 } else {
                     stopAudioStream()
                 }

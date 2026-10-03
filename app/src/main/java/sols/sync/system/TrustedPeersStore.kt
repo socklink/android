@@ -10,6 +10,8 @@ data class TrustedPeer(
     val name: String,
     val token: String,
     val os: String = "unknown",
+    /** Hex SHA-256 of the desktop's TLS certificate, pinned at pairing time. */
+    val certFingerprint: String = "",
 )
 
 class TrustedPeersStore(context: Context) {
@@ -34,6 +36,7 @@ class TrustedPeersStore(context: Context) {
                 name = json.getString("name"),
                 token = json.getString("token"),
                 os = json.optString("os", "unknown"),
+                certFingerprint = json.optString("cert_fp", ""),
             )
         } catch (_: Exception) {
             null
@@ -45,6 +48,7 @@ class TrustedPeersStore(context: Context) {
             .put("name", peer.name)
             .put("token", peer.token)
             .put("os", peer.os)
+            .put("cert_fp", peer.certFingerprint)
         prefs.edit().putString(peer.deviceId, json.toString()).apply()
     }
 

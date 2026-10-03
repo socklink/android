@@ -164,8 +164,17 @@ class TerminalActivity : AppCompatActivity() {
                 isConnected = true
                 runOnUiThread { appendOutput("Connecting to $host:$port…\n") }
 
-                val sock = Socket()
-                sock.connect(java.net.InetSocketAddress(host, port), 10_000)
+                // Same pinned TLS as the main connection: the certificate must be the one
+                // saved when this desktop was paired.
+                val pin = sols.sync.system.TrustedPeersStore(applicationContext)
+                    .get(deviceId)?.certFingerprint
+                    ?.let { sols.sync.network.tls.PinnedTls.hexToBytes(it) }
+                if (pin == null) {
+                    runOnUiThread { appendOutput("Error: this desktop has no pinned certificate. Pair again.\n") }
+                    isConnected = false
+                    return@Thread
+                }
+                val sock: Socket = sols.sync.network.tls.PinnedTls.connect(host, port, 10_000, pin).socket
                 sock.soTimeout = 0
                 socket = sock
 

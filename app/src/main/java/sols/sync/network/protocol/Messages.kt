@@ -9,11 +9,15 @@ sealed class ClientMessage {
         val token: String?,
     ) : ClientMessage()
 
+    /** Step 1 of pairing: commitment (hex SHA-256) to our nonce. */
     data class PairRequest(
         val deviceId: String,
         val name: String,
-        val nonce: String,
+        val commit: String,
     ) : ClientMessage()
+
+    /** Step 3 of pairing: reveal the nonce we committed to. */
+    data class PairReveal(val nonce: String) : ClientMessage()
 
     data class ClipboardUpdate(val text: String) : ClientMessage()
 
@@ -31,9 +35,9 @@ sealed class ClientMessage {
     ) : ClientMessage()
 
     object Unpair : ClientMessage()
-    data class CameraStreamStarted(val port: Int, val useAdb: Boolean = false) : ClientMessage()
+    data class CameraStreamStarted(val port: Int, val useAdb: Boolean = false, val token: String = "") : ClientMessage()
     object CameraStreamStopped : ClientMessage()
-    data class MicStreamStarted(val port: Int, val sampleRate: Int = 44100, val channels: Int = 1, val useAdb: Boolean = false) : ClientMessage()
+    data class MicStreamStarted(val port: Int, val sampleRate: Int = 44100, val channels: Int = 1, val useAdb: Boolean = false, val token: String = "") : ClientMessage()
     object MicStreamStopped : ClientMessage()
     data class AudioStreamRequest(val start: Boolean) : ClientMessage()
     data class ClipboardImage(val base64Data: String) : ClientMessage()
@@ -58,6 +62,10 @@ sealed class ClientMessage {
                 json.put("type", "PairRequest")
                 json.put("device_id", deviceId)
                 json.put("name", name)
+                json.put("commit", commit)
+            }
+            is PairReveal -> {
+                json.put("type", "PairReveal")
                 json.put("nonce", nonce)
             }
             is ClipboardUpdate -> {
@@ -91,6 +99,7 @@ sealed class ClientMessage {
                 json.put("type", "CameraStreamStarted")
                 json.put("port", port)
                 json.put("use_adb", useAdb)
+                json.put("token", token)
             }
             is CameraStreamStopped -> {
                 json.put("type", "CameraStreamStopped")
@@ -101,6 +110,7 @@ sealed class ClientMessage {
                 json.put("sample_rate", sampleRate)
                 json.put("channels", channels)
                 json.put("use_adb", useAdb)
+                json.put("token", token)
             }
             is MicStreamStopped -> {
                 json.put("type", "MicStreamStopped")
@@ -126,6 +136,7 @@ sealed class ClientMessage {
 sealed class ServerMessage {
     data class HelloOk(val deviceId: String, val name: String) : ServerMessage()
     object PairRequired : ServerMessage()
+    data class PairChallenge(val nonce: String) : ServerMessage()
     data class PairAccepted(val deviceId: String, val name: String, val token: String) : ServerMessage()
     data class PairRejected(val reason: String) : ServerMessage()
     data class ClipboardUpdate(val text: String) : ServerMessage()
@@ -155,7 +166,7 @@ sealed class ServerMessage {
     object StopCameraStream : ServerMessage()
     object StartMicStream : ServerMessage()
     object StopMicStream : ServerMessage()
-    data class AudioStreamInfo(val enabled: Boolean, val port: Int) : ServerMessage()
+    data class AudioStreamInfo(val enabled: Boolean, val port: Int, val token: String? = null) : ServerMessage()
     data class UpdateCameraConfig(
         val isFront: Boolean?,
         val resolution: String?,
@@ -175,6 +186,7 @@ sealed class ServerMessage {
                         name = json.getString("name"),
                     )
                     "PairRequired" -> PairRequired
+                    "PairChallenge" -> PairChallenge(nonce = json.getString("nonce"))
                     "PairAccepted" -> PairAccepted(
                         deviceId = json.getString("device_id"),
                         name = json.getString("name"),
@@ -218,7 +230,8 @@ sealed class ServerMessage {
                     "StopMicStream" -> StopMicStream
                     "AudioStreamInfo" -> AudioStreamInfo(
                         enabled = json.getBoolean("enabled"),
-                        port = json.getInt("port")
+                        port = json.getInt("port"),
+                        token = if (json.has("token") && !json.isNull("token")) json.getString("token") else null
                     )
                     "UpdateCameraConfig" -> UpdateCameraConfig(
                         isFront = if (json.has("is_front") && !json.isNull("is_front")) json.getBoolean("is_front") else null,

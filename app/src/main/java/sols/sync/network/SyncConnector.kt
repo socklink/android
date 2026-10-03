@@ -5,6 +5,7 @@ import android.util.Log
 import sols.sync.network.discovery.DiscoveryScanner
 import sols.sync.network.model.BroadcastMessage
 import sols.sync.network.tcp.TcpClient
+import sols.sync.network.tls.PinnedTls
 import sols.sync.system.DeviceInfo
 import sols.sync.system.TrustedPeersStore
 import sols.sync.network.protocol.ClientMessage
@@ -65,7 +66,7 @@ class SyncConnector(
         object StopCameraStream : Event()
         object StartMicStream : Event()
         object StopMicStream : Event()
-        data class AudioStreamInfo(val device: BroadcastMessage, val enabled: Boolean, val port: Int) : Event()
+        data class AudioStreamInfo(val device: BroadcastMessage, val enabled: Boolean, val port: Int, val token: String?) : Event()
         data class UpdateCameraConfig(
             val isFront: Boolean?,
             val resolution: String?,
@@ -83,6 +84,8 @@ class SyncConnector(
     private val connecting = ConcurrentHashMap.newKeySet<String>()
     private val pairAttempted = ConcurrentHashMap.newKeySet<String>()
     private val activeConnections = ConcurrentHashMap<String, TcpClient>()
+    /** Address each connected desktop was reached at (used to restrict stream servers). */
+    private val connectedIps = ConcurrentHashMap<String, String>()
     private var ioScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
 
     private val scanner = DiscoveryScanner(NetworkConfig.DISCOVERY_PORT) { device ->
@@ -108,6 +111,7 @@ class SyncConnector(
         scanner.stop()
         activeConnections.values.forEach { it.close() }
         activeConnections.clear()
+        connectedIps.clear()
         connecting.clear()
         discovered.clear()
         pairAttempted.clear()
@@ -132,8 +136,19 @@ class SyncConnector(
             return
         }
 
+        // Pairings made before certificate pinning existed have nothing to pin to. Drop
+        // them so the user pairs again over the encrypted channel.
+        val stored = trustedPeers.get(device.deviceId)
+        if (stored != null && stored.certFingerprint.isEmpty()) {
+            trustedPeers.remove(device.deviceId)
+            listener(Event.ConnectFailed(device, "Security upgrade: please pair with this desktop again."))
+            connecting.remove(device.deviceId)
+            return
+        }
+        val pin = stored?.certFingerprint?.let { PinnedTls.hexToBytes(it) }
+
         val tcp = TcpClient()
-        if (tcp.connect(device.ip, device.port)) {
+        if (tcp.connect(device.ip, device.port, pin)) {
             val session = PairingSession(tcp, trustedPeers, phoneDeviceId, phoneName)
             when (val result = session.run(device) { code ->
                 listener(Event.PairingRequested(device, code))
@@ -141,6 +156,7 @@ class SyncConnector(
                 is PairingSession.Result.Connected -> {
                     activeConnections[device.deviceId]?.close()
                     activeConnections[device.deviceId] = tcp
+                    connectedIps[device.deviceId] = device.ip
                     listener(Event.Connected(device, result.pairedBefore))
                     if (activeConnections.isNotEmpty()) {
                         scanner.stop()
@@ -159,7 +175,7 @@ class SyncConnector(
                 }
             }
         } else {
-            listener(Event.ConnectFailed(device, "Could not open TCP socket"))
+            listener(Event.ConnectFailed(device, tcp.failure ?: "Could not open secure connection"))
         }
         connecting.remove(device.deviceId)
     }
@@ -204,8 +220,14 @@ class SyncConnector(
         }
     }
 
-    fun sendCameraStreamStarted(port: Int, useAdb: Boolean = false): Boolean {
-        val payload = ClientMessage.CameraStreamStarted(port, useAdb).toJson()
+    /** True if [host] is the address of a currently connected desktop. */
+    fun isConnectedPeerAddress(host: String?): Boolean {
+        if (host == null) return false
+        return connectedIps.values.any { it == host }
+    }
+
+    fun sendCameraStreamStarted(port: Int, useAdb: Boolean = false, token: String = ""): Boolean {
+        val payload = ClientMessage.CameraStreamStarted(port, useAdb, token).toJson()
         val active = activeConnections.values.firstOrNull() ?: return false
         return active.writeLine(payload)
     }
@@ -222,8 +244,8 @@ class SyncConnector(
         return active.writeLine(payload)
     }
 
-    fun sendMicStreamStarted(port: Int, sampleRate: Int = 44100, channels: Int = 1, useAdb: Boolean = false): Boolean {
-        val payload = ClientMessage.MicStreamStarted(port, sampleRate, channels, useAdb).toJson()
+    fun sendMicStreamStarted(port: Int, sampleRate: Int = 44100, channels: Int = 1, useAdb: Boolean = false, token: String = ""): Boolean {
+        val payload = ClientMessage.MicStreamStarted(port, sampleRate, channels, useAdb, token).toJson()
         val active = activeConnections.values.firstOrNull() ?: return false
         return active.writeLine(payload)
     }
@@ -308,7 +330,13 @@ class SyncConnector(
                             val downloadsDir = android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS)
                             if (!downloadsDir.exists()) downloadsDir.mkdirs()
                             
-                            var file = java.io.File(downloadsDir, msg.filename)
+                            // The name is chosen by the sender: keep only its last path component.
+                            val safeName = java.io.File(msg.filename.replace('\\', '/')).name
+                                .filter { !it.isISOControl() }
+                                .trim()
+                                .trimStart('.')
+                                .ifEmpty { "file" }
+                            var file = java.io.File(downloadsDir, safeName)
                             var count = 1
                             val nameWithoutExt = file.nameWithoutExtension
                             val ext = file.extension.let { if (it.isNotEmpty()) ".$it" else "" }
@@ -406,7 +434,7 @@ class SyncConnector(
                         listener(Event.StopMicStream)
                     }
                     is ServerMessage.AudioStreamInfo -> {
-                        listener(Event.AudioStreamInfo(device, msg.enabled, msg.port))
+                        listener(Event.AudioStreamInfo(device, msg.enabled, msg.port, msg.token))
                     }
                     is ServerMessage.Unpair -> {
                         Log.i(TAG, "Received Unpair from desktop")
@@ -415,7 +443,8 @@ class SyncConnector(
                         break
                     }
                     else -> {
-                        Log.d(TAG, "Received message from desktop: $line")
+                        // Never log payloads: they can hold clipboard text or credentials.
+                        Log.d(TAG, "Ignoring unexpected message from desktop")
                     }
                 }
             }
@@ -424,6 +453,7 @@ class SyncConnector(
         } finally {
             tcp.close()
             activeConnections.remove(device.deviceId)
+            connectedIps.remove(device.deviceId)
             if (activeConnections.isEmpty()) {
                 scanner.start()
             }

@@ -6,7 +6,7 @@ import java.io.BufferedReader
 import java.io.BufferedWriter
 import java.io.InputStreamReader
 import java.io.OutputStreamWriter
-import java.net.InetSocketAddress
+import sols.sync.network.tls.PinnedTls
 import java.net.Socket
 
 /**
@@ -20,21 +20,47 @@ class TcpClient : Closeable {
     private var reader: BufferedReader? = null
     private var writer: BufferedWriter? = null
 
+    /** SHA-256 of the certificate the desktop presented on the current connection. */
+    @Volatile
+    var serverFingerprint: ByteArray? = null
+        private set
+
+    /** Human-readable reason for the last failed [connect]. */
+    @Volatile
+    var failure: String? = null
+        private set
+
     /**
-     * Connect to `host:port`. Blocking — call from a background thread.
+     * Open a TLS connection to `host:port`. Blocking — call from a background thread.
+     *
+     * With [pinnedFingerprint] the desktop's certificate must match it exactly; with
+     * `null` (first-time pairing) any certificate is accepted and its fingerprint is
+     * exposed through [serverFingerprint] so the pairing code can be bound to it.
      * @return true if the connection was established.
      */
-    fun connect(host: String, port: Int, timeoutMs: Int = 3000): Boolean {
+    fun connect(
+        host: String,
+        port: Int,
+        pinnedFingerprint: ByteArray? = null,
+        timeoutMs: Int = 3000,
+    ): Boolean {
         close()
+        failure = null
+        serverFingerprint = null
         return try {
-            val s = Socket()
-            s.connect(InetSocketAddress(host, port), timeoutMs)
+            val conn = PinnedTls.connect(host, port, timeoutMs, pinnedFingerprint)
+            val s: Socket = conn.socket
+            serverFingerprint = conn.fingerprint
             s.soTimeout = 120_000
             socket = s
             reader = BufferedReader(InputStreamReader(s.getInputStream(), Charsets.UTF_8))
             writer = BufferedWriter(OutputStreamWriter(s.getOutputStream(), Charsets.UTF_8))
             Log.i(TAG, "Connected to $host:$port")
             true
+        } catch (e: PinnedTls.PinMismatchException) {
+            Log.e(TAG, "Certificate mismatch for $host:$port")
+            failure = "Desktop identity changed. Unpair this device and pair again if you trust it."
+            false
         } catch (e: Exception) {
             Log.e(TAG, "Failed to connect to $host:$port", e)
             false
