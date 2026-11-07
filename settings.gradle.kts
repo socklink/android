@@ -22,5 +22,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "Sync"
+rootProject.name = "SockLink"
 include(":app")

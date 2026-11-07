@@ -800,22 +800,12 @@ class SyncService : Service() {
                 }
                 return // Do not update notification
             }
-            is SyncConnector.Event.FileReceived -> {
-                val receiveEnabled = getSharedPreferences("sync_prefs", Context.MODE_PRIVATE)
-                    .getBoolean("receive_files_enabled", true)
-                if (receiveEnabled) {
-                    saveReceivedFile(event.filename, event.base64Data, event.sha256)
-                    "Received file: ${event.filename}"
-                } else {
-                    return // File receiving is disabled, ignore
-                }
-            }
             is SyncConnector.Event.FileTransferStarted -> {
                 showDownloadProgressNotification(event.filename, 0, true)
                 "Downloading: ${event.filename}"
             }
             is SyncConnector.Event.FileTransferProgress -> {
-                val pct = ((event.bytesReceived * 100) / event.totalBytes).toInt()
+                val pct = if (event.totalBytes > 0) ((event.bytesReceived * 100) / event.totalBytes).toInt() else 100
                 showDownloadProgressNotification(event.filename, pct, false)
                 return // Do not update main status notification during active transfer
             }
@@ -970,50 +960,6 @@ class SyncService : Service() {
         }
     }
 
-    private fun saveReceivedFile(filename: String, base64Data: String, expectedSha256: String) {
-        // Prevent OOM for extremely large files received via non-streaming method
-        if (base64Data.length > 50 * 1024 * 1024) { // 50MB Base64 limit (~37MB file)
-            android.util.Log.e("SyncService", "File too large for memory-based reception: $filename")
-            Handler(Looper.getMainLooper()).post {
-                android.widget.Toast.makeText(this, "File too large to receive (use streaming)", android.widget.Toast.LENGTH_LONG).show()
-            }
-            return
-        }
-
-        Thread {
-            try {
-                val data = android.util.Base64.decode(base64Data, android.util.Base64.DEFAULT)
-                
-                // Verify hash
-                val computedSha256 = calculateSha256(data)
-                if (!computedSha256.equals(expectedSha256, ignoreCase = true)) {
-                    android.util.Log.w("SyncService", "SHA-256 mismatch for $filename: expected $expectedSha256, got $computedSha256")
-                    Handler(Looper.getMainLooper()).post {
-                        android.widget.Toast.makeText(this, "File verification failed: $filename", android.widget.Toast.LENGTH_LONG).show()
-                    }
-                    return@Thread
-                }
-                val downloadsDir = android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS)
-                if (!downloadsDir.exists()) downloadsDir.mkdirs()
-                
-                var file = java.io.File(downloadsDir, filename)
-                var count = 1
-                val nameWithoutExt = file.nameWithoutExtension
-                val ext = file.extension.let { if (it.isNotEmpty()) ".$it" else "" }
-                while (file.exists()) {
-                    file = java.io.File(downloadsDir, "${nameWithoutExt}_${count}${ext}")
-                    count++
-                }
-                
-                file.writeBytes(data)
-                ReceivedFilesActivity.addReceivedFile(this, file.absolutePath)
-                showFileReceivedNotification(file)
-            } catch (e: Exception) {
-                android.util.Log.e("SyncService", "Failed to save file", e)
-            }
-        }.start()
-    }
-    
     private fun showFileReceivedNotification(file: java.io.File) {
         val channelId = "sync_file_channel"
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -1220,30 +1166,35 @@ class SyncService : Service() {
         }
     }
 
-    private fun calculateSha256(bytes: ByteArray): String {
-        val digest = java.security.MessageDigest.getInstance("SHA-256")
-        val hashBytes = digest.digest(bytes)
-        return hashBytes.joinToString("") { "%02x".format(it) }
-    }
-
-    private fun calculateSha256OfUri(uri: android.net.Uri): Pair<String, Long> {
-        val digest = java.security.MessageDigest.getInstance("SHA-256")
-        val inputStream = contentResolver.openInputStream(uri) ?: throw java.io.FileNotFoundException()
-        val buffer = ByteArray(8192)
-        var bytesRead: Int
-        var totalBytes: Long = 0
-        while (inputStream.read(buffer).also { bytesRead = it } != -1) {
-            if (cancelUpload || Thread.currentThread().isInterrupted) {
-                inputStream.close()
-                throw InterruptedException("SHA-256 calculation cancelled")
+    /** Size of the file behind [uri], falling back to counting its bytes. */
+    private fun resolveFileSize(uri: android.net.Uri): Long {
+        try {
+            contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.SIZE), null, null, null)?.use { c ->
+                if (c.moveToFirst() && !c.isNull(0)) {
+                    val size = c.getLong(0)
+                    if (size >= 0) return size
+                }
             }
-            digest.update(buffer, 0, bytesRead)
-            totalBytes += bytesRead
+        } catch (_: Exception) {}
+        try {
+            contentResolver.openAssetFileDescriptor(uri, "r")?.use { afd ->
+                if (afd.length >= 0) return afd.length
+            }
+        } catch (_: Exception) {}
+        val input = contentResolver.openInputStream(uri) ?: throw java.io.FileNotFoundException()
+        input.use {
+            val buffer = ByteArray(64 * 1024)
+            var total = 0L
+            while (true) {
+                if (cancelUpload || Thread.currentThread().isInterrupted) {
+                    throw InterruptedException("Size calculation cancelled")
+                }
+                val n = it.read(buffer)
+                if (n < 0) break
+                total += n
+            }
+            return total
         }
-        inputStream.close()
-        val hashBytes = digest.digest()
-        val sha256 = hashBytes.joinToString("") { "%02x".format(it) }
-        return Pair(sha256, totalBytes)
     }
 
     @Synchronized
@@ -1274,47 +1225,21 @@ class SyncService : Service() {
         val filename = getFileName(uri) ?: "file"
         try {
             showUploadProgressNotification(filename, 0, true)
-            val (sha256, fileSize) = calculateSha256OfUri(uri)
-            
-            // Get memory info
-            val runtime = Runtime.getRuntime()
-            val maxMemory = runtime.maxMemory()
-            val usedMemory = runtime.totalMemory() - runtime.freeMemory()
-            val availableMemory = maxMemory - usedMemory
-            
-            // Safety margin of 50MB to keep app operations running smoothly
-            val safetyMargin = 50 * 1024 * 1024L
-            // Base64 string + original bytes + JSON encoding overhead is estimated at ~2.5x file size
-            val estimatedRequiredMemory = (fileSize * 2.5).toLong()
-            
-            val success: Boolean
-            if (estimatedRequiredMemory < (availableMemory - safetyMargin)) {
-                // Safe to read in-memory
-                val inputStream = contentResolver.openInputStream(uri)
-                val bytes = inputStream?.readBytes()
-                inputStream?.close()
-                if (bytes != null) {
-                    val base64Data = android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
-                    success = if (cancelUpload || Thread.currentThread().isInterrupted) false else connector.sendFile(deviceId, filename, base64Data, sha256)
-                } else {
-                    throw java.io.IOException("Could not read file data")
-                }
-            } else {
-                // Not enough free memory space (keeping 50MB margin), so stream it
-                var lastPercent = -1
-                success = connector.sendFileStreaming(
-                    deviceId, filename, uri, contentResolver, sha256, fileSize,
-                    onProgress = { sent ->
-                        val pct = ((sent * 100) / fileSize).toInt()
-                        if (pct != lastPercent) {
-                            lastPercent = pct
-                            showUploadProgressNotification(filename, pct, false)
-                        }
-                    },
-                    cancelCheck = { cancelUpload || Thread.currentThread().isInterrupted }
-                )
-            }
-            
+            val fileSize = resolveFileSize(uri)
+
+            var lastPercent = -1
+            val success = connector.sendFileChunked(
+                deviceId, filename, uri, contentResolver, fileSize,
+                onProgress = { sent ->
+                    val pct = if (fileSize > 0) ((sent * 100) / fileSize).toInt() else 100
+                    if (pct != lastPercent) {
+                        lastPercent = pct
+                        showUploadProgressNotification(filename, pct, false)
+                    }
+                },
+                cancelCheck = { cancelUpload || Thread.currentThread().isInterrupted }
+            )
+
             Handler(Looper.getMainLooper()).post {
                 if (cancelUpload) {
                     android.widget.Toast.makeText(this, "Cancelled: $filename", android.widget.Toast.LENGTH_SHORT).show()

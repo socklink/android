@@ -1,6 +1,6 @@
-# Sync Android App
+# SockLink Android App
 
-A modern, material-designed Android client for the **Android ↔ Desktop Sync** ecosystem. This application is built with **Kotlin**, **Android SDK**, **Material You (Dynamic Colors)**, and **Coroutines**, enabling seamless synchronization and integration with the Sync Desktop companion application over the local network.
+A modern, material-designed Android client for the **Android ↔ Desktop SockLink** ecosystem. This application is built with **Kotlin**, **Android SDK**, **Material You (Dynamic Colors)**, and **Coroutines**, enabling seamless synchronization and integration with the SockLink Desktop companion application over the local network.
 
 ---
 

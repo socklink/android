@@ -45,8 +45,6 @@ class SyncConnector(
         data class ConnectFailed(val device: BroadcastMessage, val reason: String) : Event()
         /** Emitted when desktop sends a new clipboard content. */
         data class ClipboardUpdate(val device: BroadcastMessage, val text: String) : Event()
-        /** Emitted when desktop sends a file. */
-        data class FileReceived(val device: BroadcastMessage, val filename: String, val base64Data: String, val sha256: String) : Event()
         data class FileTransferStarted(val device: BroadcastMessage, val filename: String, val totalBytes: Long) : Event()
         data class FileTransferProgress(val device: BroadcastMessage, val filename: String, val bytesReceived: Long, val totalBytes: Long) : Event()
         data class FileTransferFinished(val device: BroadcastMessage, val filename: String, val success: Boolean) : Event()
@@ -265,35 +263,81 @@ class SyncConnector(
         }
     }
 
-    fun sendFile(deviceId: String, filename: String, base64Data: String, sha256: String): Boolean {
-        val filePayload = ClientMessage.IncomingFile(filename, base64Data, sha256).toJson()
-        val startPayload = ClientMessage.FileTransferStart(filename, filePayload.length.toLong()).toJson()
-        val tcp = activeConnections[deviceId] ?: return false
-        val successStart = tcp.writeLine(startPayload)
-        if (!successStart) return false
-        return tcp.writeLine(filePayload)
-    }
+    /** Transfer ids of our uploads that the desktop asked us to stop. */
+    private val abortedUploads = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
-    fun sendFileStreaming(
+    /**
+     * Upload [uri] as small `FileChunk` messages. Memory use is one chunk, other
+     * traffic can interleave between chunks, and the stream stays in sync if the
+     * upload is cancelled or fails. The SHA-256 is computed while sending.
+     */
+    fun sendFileChunked(
         deviceId: String,
         filename: String,
         uri: android.net.Uri,
         contentResolver: android.content.ContentResolver,
-        sha256: String,
         fileSize: Long,
         onProgress: ((sentBytes: Long) -> Unit)? = null,
         cancelCheck: (() -> Boolean)? = null
     ): Boolean {
         val tcp = activeConnections[deviceId] ?: return false
-        val quoted = org.json.JSONObject.quote(filename)
-        val escapedFilename = quoted.substring(1, quoted.length - 1)
-        val base64Len = ((fileSize + 2) / 3) * 4
-        val totalPayloadBytes = 31 + escapedFilename.toByteArray(Charsets.UTF_8).size + 16 + base64Len + 12 + 64 + 2
-        
-        val startPayload = ClientMessage.FileTransferStart(filename, totalPayloadBytes).toJson()
-        val successStart = tcp.writeLine(startPayload)
-        if (!successStart) return false
-        return tcp.writeIncomingFileStreaming(filename, uri, contentResolver, sha256, fileSize, onProgress, cancelCheck)
+        val transferId = java.util.UUID.randomUUID().toString()
+        if (!tcp.writeLine(ClientMessage.FileStart(transferId, filename, fileSize).toJson())) return false
+        return try {
+            val digest = java.security.MessageDigest.getInstance("SHA-256")
+            val input = contentResolver.openInputStream(uri) ?: throw java.io.FileNotFoundException()
+            input.use {
+                val buffer = ByteArray(FILE_CHUNK_BYTES)
+                var sent = 0L
+                while (sent < fileSize) {
+                    if (cancelCheck?.invoke() == true || Thread.currentThread().isInterrupted) {
+                        throw java.io.IOException("Upload cancelled")
+                    }
+                    if (abortedUploads.remove(transferId)) {
+                        throw java.io.IOException("Desktop aborted the transfer")
+                    }
+                    val want = minOf(buffer.size.toLong(), fileSize - sent).toInt()
+                    var filled = 0
+                    while (filled < want) {
+                        val n = it.read(buffer, filled, want - filled)
+                        if (n < 0) throw java.io.IOException("File ended early")
+                        filled += n
+                    }
+                    digest.update(buffer, 0, filled)
+                    val chunk = android.util.Base64.encodeToString(buffer, 0, filled, android.util.Base64.NO_WRAP)
+                    if (!tcp.writeLine(ClientMessage.FileChunk(transferId, chunk).toJson())) {
+                        throw java.io.IOException("Connection lost")
+                    }
+                    sent += filled
+                    onProgress?.invoke(sent)
+                }
+            }
+            val sha256 = digest.digest().joinToString("") { "%02x".format(it) }
+            tcp.writeLine(ClientMessage.FileEnd(transferId, sha256).toJson())
+        } catch (e: Exception) {
+            Log.e(TAG, "File upload failed", e)
+            tcp.writeLine(ClientMessage.FileAbort(transferId).toJson())
+            false
+        } finally {
+            abortedUploads.remove(transferId)
+        }
+    }
+
+    /** A file being received from the desktop, written straight to disk. */
+    private class IncomingFile(
+        val id: String,
+        val file: java.io.File,
+        val out: java.io.FileOutputStream,
+        val total: Long,
+    ) {
+        val digest: java.security.MessageDigest = java.security.MessageDigest.getInstance("SHA-256")
+        var received = 0L
+        var lastPercent = -1
+
+        fun discard() {
+            try { out.close() } catch (_: Exception) {}
+            file.delete()
+        }
     }
 
     private fun monitorConnection(device: BroadcastMessage, tcp: TcpClient) {
@@ -309,95 +353,81 @@ class SyncConnector(
                 tcp.writeLine(ClientMessage.CameraConfigState(isFront, res, fps, rot, useAdb).toJson())
             } catch (_: Exception) {}
 
+            var incoming: IncomingFile? = null
+            try {
             while (tcp.isConnected) {
                 val line = tcp.readLine() ?: break
                 when (val msg = ServerMessage.parse(line)) {
                     is ServerMessage.ClipboardUpdate -> {
                         listener(Event.ClipboardUpdate(device, msg.text))
                     }
-                    is ServerMessage.IncomingFile -> {
-                        listener(Event.FileReceived(device, msg.filename, msg.base64Data, msg.sha256))
-                    }
-                    is ServerMessage.FileTransferStart -> {
+                    is ServerMessage.FileStart -> {
+                        incoming?.discard()
+                        incoming = null
                         val receiveEnabled = appContext.getSharedPreferences("sync_prefs", Context.MODE_PRIVATE)
                             .getBoolean("receive_files_enabled", true)
-                        
                         if (!receiveEnabled) {
-                            tcp.readIncomingFileStreaming(msg.totalBytes, {}, { _, _ -> })
+                            tcp.writeLine(ClientMessage.FileAbort(msg.transferId).toJson())
                         } else {
-                            listener(Event.FileTransferStarted(device, msg.filename, msg.totalBytes))
-                            
-                            val downloadsDir = android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS)
-                            if (!downloadsDir.exists()) downloadsDir.mkdirs()
-                            
-                            // The name is chosen by the sender: keep only its last path component.
-                            val safeName = java.io.File(msg.filename.replace('\\', '/')).name
-                                .filter { !it.isISOControl() }
-                                .trim()
-                                .trimStart('.')
-                                .ifEmpty { "file" }
-                            var file = java.io.File(downloadsDir, safeName)
-                            var count = 1
-                            val nameWithoutExt = file.nameWithoutExtension
-                            val ext = file.extension.let { if (it.isNotEmpty()) ".$it" else "" }
-                            while (file.exists()) {
-                                file = java.io.File(downloadsDir, "${nameWithoutExt}_${count}${ext}")
-                                count++
-                            }
-                            
-                            val stat = android.os.StatFs(downloadsDir.absolutePath)
-                            val bytesAvailable = stat.availableBlocksLong * stat.blockSizeLong
-                            if (bytesAvailable < msg.totalBytes) {
-                                tcp.readIncomingFileStreaming(msg.totalBytes, {}, { _, _ -> })
-                                listener(Event.FileTransferFinished(device, file.name, false))
-                                android.os.Handler(android.os.Looper.getMainLooper()).post {
-                                    android.widget.Toast.makeText(appContext, "Not enough disk space to receive ${msg.filename}", android.widget.Toast.LENGTH_LONG).show()
+                            incoming = beginIncoming(device, tcp, msg)
+                        }
+                    }
+                    is ServerMessage.FileChunk -> {
+                        val current = incoming
+                        if (current != null && current.id == msg.transferId) {
+                            try {
+                                val bytes = android.util.Base64.decode(msg.base64Data, android.util.Base64.DEFAULT)
+                                current.received += bytes.size
+                                if (current.received > current.total) throw java.io.IOException("More data than announced")
+                                current.out.write(bytes)
+                                current.digest.update(bytes)
+                                val pct = if (current.total > 0) ((current.received * 100) / current.total).toInt() else 100
+                                if (pct != current.lastPercent) {
+                                    current.lastPercent = pct
+                                    listener(Event.FileTransferProgress(device, current.file.name, current.received, current.total))
                                 }
-                            } else {
-                                var success = false
-                                var outputStream: java.io.FileOutputStream? = null
-                                val digest = java.security.MessageDigest.getInstance("SHA-256")
-                                try {
-                                    val out = java.io.FileOutputStream(file)
-                                    outputStream = out
-                                    var lastPercent = -1
-                                    
-                                    val receivedSha256 = tcp.readIncomingFileStreaming(
-                                        msg.totalBytes,
-                                        onProgress = { readBytes ->
-                                             val pct = ((readBytes * 100) / msg.totalBytes).toInt()
-                                             if (pct != lastPercent) {
-                                                 lastPercent = pct
-                                                 listener(Event.FileTransferProgress(device, file.name, readBytes, msg.totalBytes))
-                                             }
-                                        },
-                                        onWriteBytes = { bytes, len ->
-                                            out.write(bytes, 0, len)
-                                            digest.update(bytes, 0, len)
-                                        }
-                                    )
-                                    out.close()
-                                    outputStream = null
-                                    
-                                    if (receivedSha256 != null) {
-                                        val computedSha256 = digest.digest().joinToString("") { "%02x".format(it) }
-                                        if (computedSha256.equals(receivedSha256, ignoreCase = true)) {
-                                            success = true
-                                            sols.sync.ui.ReceivedFilesActivity.addReceivedFile(appContext, file.absolutePath)
-                                        } else {
-                                            Log.w("SyncConnector", "SHA-256 mismatch for received file: expected $receivedSha256, got $computedSha256")
-                                            file.delete()
-                                        }
-                                    } else {
-                                        file.delete()
-                                    }
-                                } catch (e: Exception) {
-                                    Log.e("SyncConnector", "Error receiving file streamingly", e)
-                                    outputStream?.close()
-                                    file.delete()
-                                }
-                                listener(Event.FileTransferFinished(device, file.name, success))
+                            } catch (e: Exception) {
+                                Log.e(TAG, "Receiving file failed", e)
+                                current.discard()
+                                incoming = null
+                                tcp.writeLine(ClientMessage.FileAbort(current.id).toJson())
+                                listener(Event.FileTransferFinished(device, current.file.name, false))
                             }
+                        }
+                    }
+                    is ServerMessage.FileEnd -> {
+                        val current = incoming
+                        if (current != null && current.id == msg.transferId) {
+                            incoming = null
+                            var success = false
+                            try {
+                                current.out.flush()
+                                current.out.fd.sync()
+                                current.out.close()
+                                val computed = current.digest.digest().joinToString("") { "%02x".format(it) }
+                                if (current.received == current.total && computed.equals(msg.sha256, ignoreCase = true)) {
+                                    success = true
+                                    sols.sync.ui.ReceivedFilesActivity.addReceivedFile(appContext, current.file.absolutePath)
+                                } else {
+                                    Log.w(TAG, "Received file failed verification (${current.received}/${current.total} bytes)")
+                                }
+                            } catch (e: Exception) {
+                                Log.e(TAG, "Finishing received file failed", e)
+                            }
+                            if (!success) {
+                                current.discard()
+                                tcp.writeLine(ClientMessage.FileAbort(current.id).toJson())
+                            }
+                            listener(Event.FileTransferFinished(device, current.file.name, success))
+                        }
+                    }
+                    is ServerMessage.FileAbort -> {
+                        abortedUploads.add(msg.transferId)
+                        val current = incoming
+                        if (current != null && current.id == msg.transferId) {
+                            current.discard()
+                            incoming = null
+                            listener(Event.FileTransferFinished(device, current.file.name, false))
                         }
                     }
                     is ServerMessage.MediaState -> {
@@ -448,6 +478,13 @@ class SyncConnector(
                     }
                 }
             }
+            } finally {
+                // Connection ended mid-transfer: don't leave a truncated file behind.
+                incoming?.let {
+                    it.discard()
+                    listener(Event.FileTransferFinished(device, it.file.name, false))
+                }
+            }
         } catch (e: Exception) {
             Log.e(TAG, "Connection monitor error for ${device.deviceId}", e)
         } finally {
@@ -461,6 +498,45 @@ class SyncConnector(
         }
     }
 
+    /** Create the target file and announce the transfer; null (after aborting) if it can't be received. */
+    private fun beginIncoming(device: BroadcastMessage, tcp: TcpClient, msg: ServerMessage.FileStart): IncomingFile? {
+        val downloadsDir = android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS)
+        if (!downloadsDir.exists()) downloadsDir.mkdirs()
+
+        // The name is chosen by the sender: keep only its last path component.
+        val safeName = java.io.File(msg.filename.replace('\\', '/')).name
+            .filter { !it.isISOControl() }
+            .trim()
+            .trimStart('.')
+            .ifEmpty { "file" }
+        var file = java.io.File(downloadsDir, safeName)
+        var count = 1
+        val nameWithoutExt = file.nameWithoutExtension
+        val ext = file.extension.let { if (it.isNotEmpty()) ".$it" else "" }
+        while (file.exists()) {
+            file = java.io.File(downloadsDir, "${nameWithoutExt}_${count}${ext}")
+            count++
+        }
+
+        val stat = android.os.StatFs(downloadsDir.absolutePath)
+        if (stat.availableBlocksLong * stat.blockSizeLong < msg.totalBytes) {
+            tcp.writeLine(ClientMessage.FileAbort(msg.transferId).toJson())
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                android.widget.Toast.makeText(appContext, "Not enough disk space to receive ${msg.filename}", android.widget.Toast.LENGTH_LONG).show()
+            }
+            return null
+        }
+        return try {
+            val incoming = IncomingFile(msg.transferId, file, java.io.FileOutputStream(file), msg.totalBytes)
+            listener(Event.FileTransferStarted(device, file.name, msg.totalBytes))
+            incoming
+        } catch (e: Exception) {
+            Log.e(TAG, "Could not create ${file.name}", e)
+            tcp.writeLine(ClientMessage.FileAbort(msg.transferId).toJson())
+            null
+        }
+    }
+
     private fun shouldConnect(deviceId: String, paired: Boolean): Boolean {
         if (connecting.contains(deviceId)) return false
         if (activeConnections[deviceId]?.isConnected == true) return false
@@ -469,5 +545,7 @@ class SyncConnector(
 
     private companion object {
         const val TAG = "SyncConnector"
+        /** Raw file bytes per FileChunk message. */
+        const val FILE_CHUNK_BYTES = 256 * 1024
     }
 }

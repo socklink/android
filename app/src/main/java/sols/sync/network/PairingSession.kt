@@ -53,8 +53,8 @@ class PairingSession(
                 Result.Connected(pairedBefore = false)
             }
             is ServerMessage.ClipboardUpdate -> Result.Failed("Unexpected ClipboardUpdate")
-            is ServerMessage.IncomingFile -> Result.Failed("Unexpected IncomingFile")
-            is ServerMessage.FileTransferStart -> Result.Failed("Unexpected FileTransferStart")
+            is ServerMessage.FileStart, is ServerMessage.FileChunk, is ServerMessage.FileEnd,
+            is ServerMessage.FileAbort -> Result.Failed("Unexpected file transfer message")
             is ServerMessage.MediaState -> Result.Failed("Unexpected MediaState")
             is ServerMessage.SystemVolumeUpdate -> Result.Failed("Unexpected SystemVolumeUpdate")
             is ServerMessage.TerminalServerInfo -> Result.Failed("Unexpected TerminalServerInfo")

@@ -23,16 +23,18 @@ sealed class ClientMessage {
 
     data class MediaCommand(val command: String, val value: Double? = null) : ClientMessage()
 
-    data class IncomingFile(
-        val filename: String,
-        val base64Data: String,
-        val sha256: String,
-    ) : ClientMessage()
-
-    data class FileTransferStart(
+    /** Begin a chunked file upload; followed by [FileChunk]s and a [FileEnd]. */
+    data class FileStart(
+        val transferId: String,
         val filename: String,
         val totalBytes: Long,
     ) : ClientMessage()
+
+    data class FileChunk(val transferId: String, val base64Data: String) : ClientMessage()
+
+    data class FileEnd(val transferId: String, val sha256: String) : ClientMessage()
+
+    data class FileAbort(val transferId: String) : ClientMessage()
 
     object Unpair : ClientMessage()
     data class CameraStreamStarted(val port: Int, val useAdb: Boolean = false, val token: String = "") : ClientMessage()
@@ -81,16 +83,25 @@ sealed class ClientMessage {
                 json.put("command", command)
                 if (value != null) json.put("value", value)
             }
-            is IncomingFile -> {
-                json.put("type", "IncomingFile")
-                json.put("filename", filename)
-                json.put("base64_data", base64Data)
-                json.put("sha256", sha256)
-            }
-            is FileTransferStart -> {
-                json.put("type", "FileTransferStart")
+            is FileStart -> {
+                json.put("type", "FileStart")
+                json.put("transfer_id", transferId)
                 json.put("filename", filename)
                 json.put("total_bytes", totalBytes)
+            }
+            is FileChunk -> {
+                json.put("type", "FileChunk")
+                json.put("transfer_id", transferId)
+                json.put("base64_data", base64Data)
+            }
+            is FileEnd -> {
+                json.put("type", "FileEnd")
+                json.put("transfer_id", transferId)
+                json.put("sha256", sha256)
+            }
+            is FileAbort -> {
+                json.put("type", "FileAbort")
+                json.put("transfer_id", transferId)
             }
             is Unpair -> {
                 json.put("type", "Unpair")
@@ -140,8 +151,10 @@ sealed class ServerMessage {
     data class PairAccepted(val deviceId: String, val name: String, val token: String) : ServerMessage()
     data class PairRejected(val reason: String) : ServerMessage()
     data class ClipboardUpdate(val text: String) : ServerMessage()
-    data class IncomingFile(val filename: String, val base64Data: String, val sha256: String) : ServerMessage()
-    data class FileTransferStart(val filename: String, val totalBytes: Long) : ServerMessage()
+    data class FileStart(val transferId: String, val filename: String, val totalBytes: Long) : ServerMessage()
+    data class FileChunk(val transferId: String, val base64Data: String) : ServerMessage()
+    data class FileEnd(val transferId: String, val sha256: String) : ServerMessage()
+    data class FileAbort(val transferId: String) : ServerMessage()
     data class SystemVolumeUpdate(val volume: Double, val muted: Boolean) : ServerMessage()
     data class TerminalServerInfo(
         val enabled: Boolean,
@@ -194,15 +207,20 @@ sealed class ServerMessage {
                     )
                     "PairRejected" -> PairRejected(json.optString("reason", "Rejected"))
                     "ClipboardUpdate" -> ClipboardUpdate(json.getString("text"))
-                    "IncomingFile" -> IncomingFile(
-                        filename = json.getString("filename"),
-                        base64Data = json.getString("base64_data"),
-                        sha256 = json.getString("sha256")
-                    )
-                    "FileTransferStart" -> FileTransferStart(
+                    "FileStart" -> FileStart(
+                        transferId = json.getString("transfer_id"),
                         filename = json.getString("filename"),
                         totalBytes = json.getLong("total_bytes")
                     )
+                    "FileChunk" -> FileChunk(
+                        transferId = json.getString("transfer_id"),
+                        base64Data = json.getString("base64_data")
+                    )
+                    "FileEnd" -> FileEnd(
+                        transferId = json.getString("transfer_id"),
+                        sha256 = json.getString("sha256")
+                    )
+                    "FileAbort" -> FileAbort(json.getString("transfer_id"))
                     "SystemVolumeUpdate" -> SystemVolumeUpdate(
                         volume = json.optDouble("volume", 1.0),
                         muted = json.optBoolean("muted", false)

@@ -9,12 +9,12 @@ import sols.sync.network.tls.PinnedTls
 import java.io.File
 
 /**
- * Talks to the desktop's real rustls proxy. Skipped unless PZYNC_INTEROP_PORT and
- * PZYNC_INTEROP_FP point at a running `interop_server` test (see tls.rs).
+ * Talks to the desktop's real rustls proxy. Skipped unless SOCKLINK_INTEROP_PORT and
+ * SOCKLINK_INTEROP_FP point at a running `interop_server` test (see tls.rs).
  */
 class TlsInteropTest {
-    private val port = System.getenv("PZYNC_INTEROP_PORT")?.toIntOrNull()
-    private val fpFile = System.getenv("PZYNC_INTEROP_FP")?.let(::File)
+    private val port = System.getenv("SOCKLINK_INTEROP_PORT")?.toIntOrNull()
+    private val fpFile = System.getenv("SOCKLINK_INTEROP_FP")?.let(::File)
 
     private fun roundTrip(conn: PinnedTls.Connection): String {
         conn.socket.use {

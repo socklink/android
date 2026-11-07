@@ -2,9 +2,9 @@
 
 **Last Updated: June 6, 2026**
 
-This Privacy Policy explains how the **Pzync Android Application** ("we," "our," or "us") handles, processes, and protects your information.
+This Privacy Policy explains how the **SockLink Android Application** ("we," "our," or "us") handles, processes, and protects your information.
 
-We take your privacy seriously. The Pzync Android app is designed as a local-only peer-to-peer (P2P) synchronization utility. All core data transmissions occur entirely within your own local private network directly between the app and your paired desktop client.
+We take your privacy seriously. The SockLink Android app is designed as a local-only peer-to-peer (P2P) synchronization utility. All core data transmissions occur entirely within your own local private network directly between the app and your paired desktop client.
 
 ---
 
@@ -60,4 +60,4 @@ We may update our Privacy Policy from time to time. We will notify you of any ch
 ## 6. Contact Us
 
 If you have any questions or suggestions about this Privacy Policy, please contact us at:
-- **Email**: support@pzync.example.com
+- **Email**: support@socklink.example.com
