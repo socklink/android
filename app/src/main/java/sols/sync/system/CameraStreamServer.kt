@@ -26,7 +26,9 @@ class CameraStreamServer(
     private val height: Int = 480,
     private val targetFps: Int = 30,
     private val rotation: Int = 0,
-    /** Only these peers may connect (the connected desktop, or loopback for ADB). */
+    private val useAdb: Boolean = false,
+    private val tlsTarget: StreamAuth.TlsStreamTarget? = null,
+    /** Only these peers may connect on the local ADB loopback listener. */
     private val isAllowedPeer: (java.net.InetAddress) -> Boolean,
     private val onStarted: (port: Int, token: String) -> Unit,
     private val onStopped: () -> Unit
@@ -35,12 +37,13 @@ class CameraStreamServer(
         private const val TAG = "CameraStreamServer"
     }
 
-    /** Secret the desktop must send as the request path (`GET /<token>`). */
+    /** Secret presented on the stream handshake. */
     private val token: String = StreamAuth.newToken()
 
     private var serverSocket: ServerSocket? = null
     private val clients = ConcurrentHashMap.newKeySet<ClientHandler>()
     private var serverThread: Thread? = null
+    @Volatile
     private var isRunning = false
 
     private var cameraDevice: CameraDevice? = null
@@ -55,24 +58,64 @@ class CameraStreamServer(
     fun start() {
         if (isRunning) return
         isRunning = true
-        
-        // Start background thread for TCP HTTP server
-        serverThread = Thread {
-            try {
-                val server = ServerSocket(0) // bind to a random free port
-                serverSocket = server
-                val port = server.localPort
-                Log.i(TAG, "MJPEG Server started on port $port")
-                onStarted(port, token)
 
-                while (isRunning) {
-                    val socket = server.accept()
-                    handleClient(socket)
+        if (useAdb) {
+            // ADB mode: bind strictly to 127.0.0.1 so the stream is never exposed on Wi-Fi.
+            serverThread = Thread {
+                try {
+                    val server = ServerSocket(0, 50, java.net.InetAddress.getByName("127.0.0.1"))
+                    serverSocket = server
+                    val port = server.localPort
+                    Log.i(TAG, "ADB MJPEG Server started on 127.0.0.1:$port")
+                    onStarted(port, token)
+
+                    while (isRunning) {
+                        val socket = server.accept()
+                        handleClient(socket)
+                    }
+                } catch (e: Exception) {
+                    Log.i(TAG, "Server socket closed: ${e.message}")
                 }
-            } catch (e: Exception) {
-                Log.i(TAG, "Server socket closed: ${e.message}")
+            }.apply { start() }
+        } else {
+            val target = tlsTarget
+            if (target == null) {
+                Log.e(TAG, "Missing pinned TLS target for Wi-Fi camera stream")
+                isRunning = false
+                onStopped()
+                return
             }
-        }.apply { start() }
+            serverThread = Thread {
+                // Announce token over the encrypted control channel first so the desktop
+                // registers its stream slot before we dial `:8080`.
+                onStarted(0, token)
+                val attachJson = sols.sync.network.protocol.ClientMessage.CameraStreamAttach(token).toJson()
+                var attempts = 0
+                while (isRunning && attempts < 3) {
+                    try {
+                        val ssl = StreamAuth.openTlsStreamSocket(target, attachJson)
+                        if (!isRunning) {
+                            ssl.close()
+                            break
+                        }
+                        ssl.sendBufferSize = 524288
+                        ssl.soTimeout = 0
+                        val client = ClientHandler(ssl)
+                        clients.add(client)
+                        Log.i(TAG, "Encrypted TLS camera stream connected to ${target.host}:${target.port}")
+                        break
+                    } catch (e: Exception) {
+                        attempts++
+                        Log.w(TAG, "TLS camera stream attach attempt $attempts failed: ${e.message}")
+                        if (isRunning && attempts < 3) {
+                            try { Thread.sleep(1000) } catch (_: InterruptedException) { break }
+                        } else if (isRunning) {
+                            onStopped()
+                        }
+                    }
+                }
+            }.apply { start() }
+        }
 
         // Start background thread for camera
         cameraThread = HandlerThread("CameraThread").apply { start() }

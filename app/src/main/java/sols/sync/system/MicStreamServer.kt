@@ -15,7 +15,9 @@ class MicStreamServer(
     private val sampleRate: Int = 44100,
     private val channels: Int = 1,
     private val enableNoiseSuppressor: Boolean = true,
-    /** Only these peers may connect (the connected desktop, or loopback for ADB). */
+    private val useAdb: Boolean = false,
+    private val tlsTarget: StreamAuth.TlsStreamTarget? = null,
+    /** Only these peers may connect on the local ADB loopback listener. */
     private val isAllowedPeer: (java.net.InetAddress) -> Boolean,
     private val onStarted: (port: Int, token: String) -> Unit,
     private val onStopped: () -> Unit
@@ -24,10 +26,11 @@ class MicStreamServer(
         private const val TAG = "MicStreamServer"
     }
 
-    /** Secret the desktop must send as the first line after connecting. */
+    /** Secret presented on the stream handshake. */
     private val token: String = StreamAuth.newToken()
 
     private var serverSocket: ServerSocket? = null
+    @Volatile
     private var isRunning = false
     private var audioRecord: AudioRecord? = null
     private var noiseSuppressor: NoiseSuppressor? = null
@@ -96,46 +99,84 @@ class MicStreamServer(
             }
         }
 
-        serverThread = Thread {
-            try {
-                val server = ServerSocket(0)
-                serverSocket = server
-                val port = server.localPort
-                Log.i(TAG, "MicStreamServer bound to port $port")
-                onStarted(port, token)
+        if (useAdb) {
+            serverThread = Thread {
+                try {
+                    val server = ServerSocket(0, 50, java.net.InetAddress.getByName("127.0.0.1"))
+                    serverSocket = server
+                    val port = server.localPort
+                    Log.i(TAG, "ADB MicStreamServer bound to 127.0.0.1:$port")
+                    onStarted(port, token)
 
-                while (isRunning) {
-                    val socket = server.accept()
-                    // Authenticate off the accept loop so a silent client cannot stall it.
-                    Thread {
-                        try {
-                            if (!isAllowedPeer(socket.inetAddress)) {
-                                Log.w(TAG, "Rejected connection from unexpected address")
-                                socket.close()
-                                return@Thread
+                    while (isRunning) {
+                        val socket = server.accept()
+                        Thread {
+                            try {
+                                if (!isAllowedPeer(socket.inetAddress)) {
+                                    Log.w(TAG, "Rejected connection from unexpected address")
+                                    socket.close()
+                                    return@Thread
+                                }
+                                socket.soTimeout = 3000
+                                val presented = StreamAuth.readLineLimited(
+                                    socket.getInputStream().bufferedReader(), 128
+                                )
+                                if (presented == null || !StreamAuth.matches(presented, token)) {
+                                    Log.w(TAG, "Rejected unauthenticated mic client")
+                                    socket.close()
+                                    return@Thread
+                                }
+                                socket.soTimeout = 0
+                                socket.tcpNoDelay = true
+                                activeClients.add(socket)
+                                Log.i(TAG, "Authenticated ADB client connected to MicStreamServer")
+                            } catch (_: Exception) {
+                                try { socket.close() } catch (_: Exception) {}
                             }
-                            socket.soTimeout = 3000
-                            val presented = StreamAuth.readLineLimited(
-                                socket.getInputStream().bufferedReader(), 128
-                            )
-                            if (presented == null || !StreamAuth.matches(presented, token)) {
-                                Log.w(TAG, "Rejected unauthenticated mic client")
-                                socket.close()
-                                return@Thread
-                            }
-                            socket.soTimeout = 0
-                            socket.tcpNoDelay = true
-                            activeClients.add(socket)
-                            Log.i(TAG, "Authenticated client connected to MicStreamServer")
-                        } catch (_: Exception) {
-                            try { socket.close() } catch (_: Exception) {}
-                        }
-                    }.start()
+                        }.start()
+                    }
+                } catch (e: Exception) {
+                    Log.i(TAG, "Server socket closed: ${e.message}")
                 }
-            } catch (e: Exception) {
-                Log.i(TAG, "Server socket closed: ${e.message}")
+            }.apply { start() }
+        } else {
+            val target = tlsTarget
+            if (target == null) {
+                Log.e(TAG, "Missing pinned TLS target for Wi-Fi microphone stream")
+                isRunning = false
+                try { record.release() } catch (_: Exception) {}
+                audioRecord = null
+                onStopped()
+                return
             }
-        }.apply { start() }
+            serverThread = Thread {
+                onStarted(0, token)
+                val attachJson = sols.sync.network.protocol.ClientMessage.MicStreamAttach(token).toJson()
+                var attempts = 0
+                while (isRunning && attempts < 3) {
+                    try {
+                        val ssl = StreamAuth.openTlsStreamSocket(target, attachJson)
+                        if (!isRunning) {
+                            ssl.close()
+                            break
+                        }
+                        ssl.soTimeout = 0
+                        ssl.tcpNoDelay = true
+                        activeClients.add(ssl)
+                        Log.i(TAG, "Encrypted TLS microphone stream connected to ${target.host}:${target.port}")
+                        break
+                    } catch (e: Exception) {
+                        attempts++
+                        Log.w(TAG, "TLS mic stream attach attempt $attempts failed: ${e.message}")
+                        if (isRunning && attempts < 3) {
+                            try { Thread.sleep(1000) } catch (_: InterruptedException) { break }
+                        } else if (isRunning) {
+                            stop()
+                        }
+                    }
+                }
+            }.apply { start() }
+        }
 
         recordThread = Thread {
             try {

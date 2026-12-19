@@ -110,7 +110,9 @@ class CameraStreamActivity : AppCompatActivity() {
         }
 
         ViewCompat.setOnApplyWindowInsetsListener(findViewById(R.id.camera_stream_root)) { v, insets ->
-            val systemBars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            val systemBars = insets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+            )
             v.setPadding(systemBars.left, systemBars.top, systemBars.right, systemBars.bottom)
             insets
         }
@@ -522,12 +524,12 @@ class CameraStreamActivity : AppCompatActivity() {
 
         // Resolve themed colors
         val typedValue = TypedValue()
-        theme.resolveAttribute(com.google.android.material.R.attr.colorPrimary, typedValue, true)
+        theme.resolveAttribute(androidx.appcompat.R.attr.colorPrimary, typedValue, true)
         val primaryColor = typedValue.data
         theme.resolveAttribute(com.google.android.material.R.attr.colorOnPrimary, typedValue, true)
         val onPrimaryColor = typedValue.data
 
-        theme.resolveAttribute(com.google.android.material.R.attr.colorError, typedValue, true)
+        theme.resolveAttribute(androidx.appcompat.R.attr.colorError, typedValue, true)
         val errorColor = typedValue.data
         theme.resolveAttribute(com.google.android.material.R.attr.colorOnError, typedValue, true)
         val onErrorColor = typedValue.data
@@ -538,10 +540,9 @@ class CameraStreamActivity : AppCompatActivity() {
             val prefs = getSharedPreferences("sync_prefs", Context.MODE_PRIVATE)
             val useAdb = prefs.getString("camera_connection_mode", "wifi") == "adb"
             if (useAdb) {
-                tvStreamAddress.text = "http://127.0.0.1:$port/ (ADB)"
+                tvStreamAddress.text = "127.0.0.1:$port (ADB USB)"
             } else {
-                val ip = getWifiIpAddress()
-                tvStreamAddress.text = "http://$ip:$port/"
+                tvStreamAddress.text = "Encrypted TLS over Wi-Fi"
             }
             
             rowCameraFacing.isEnabled = false

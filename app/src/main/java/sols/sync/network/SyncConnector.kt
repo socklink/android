@@ -16,6 +16,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import android.os.SystemClock
+import sols.sync.system.TrustedPeer
 
 /**
  * High-level façade that wires UDP discovery to the TCP client.
@@ -78,12 +81,18 @@ class SyncConnector(
     private val trustedPeers = TrustedPeersStore(appContext)
     private val phoneDeviceId = DeviceInfo.getOrCreateDeviceId(appContext)
     private val phoneName = DeviceInfo.getDeviceName()
-    private val discovered = ConcurrentHashMap.newKeySet<String>()
+    /** `ip:port` each desktop was last announced at, so a moved desktop is reported again. */
+    private val seenTargets = ConcurrentHashMap<String, String>()
+    private val peerAddresses = PeerAddressStore(appContext)
+    private val backoff = ReconnectBackoff(SystemClock::elapsedRealtime)
+    /** True while a Wi-Fi/Ethernet/USB network is up; remembered-address retries need one. */
+    @Volatile private var lanAvailable = false
     private val connecting = ConcurrentHashMap.newKeySet<String>()
     private val pairAttempted = ConcurrentHashMap.newKeySet<String>()
     private val activeConnections = ConcurrentHashMap<String, TcpClient>()
     /** Address each connected desktop was reached at (used to restrict stream servers). */
     private val connectedIps = ConcurrentHashMap<String, String>()
+    private val connectedPorts = ConcurrentHashMap<String, Int>()
     private var ioScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
 
     private val scanner = DiscoveryScanner(NetworkConfig.DISCOVERY_PORT) { device ->
@@ -92,17 +101,22 @@ class SyncConnector(
             return@DiscoveryScanner
         }
         val paired = trustedPeers.get(device.deviceId) != null
-        if (discovered.add(device.deviceId)) {
+        val target = "${device.ip}:${device.port}"
+        if (seenTargets.put(device.deviceId, target) != target) {
             Log.i(TAG, "Discovered $device")
             listener(Event.DeviceDiscovered(device, paired))
         }
         if (shouldConnect(device.deviceId, paired)) {
-            ioScope.launch { connect(device) }
+            ioScope.launch { connect(device, manual = false) }
         }
     }
 
+    /**
+     * Begin looking for desktops. Cheap to call repeatedly. Actual connecting is driven
+     * by events: a broadcast from the desktop, [onNetworkAvailable] and [onScreenOn].
+     */
     fun start() {
-        scanner.start()
+        updateScanner()
     }
 
     fun stop() {
@@ -110,29 +124,93 @@ class SyncConnector(
         activeConnections.values.forEach { it.close() }
         activeConnections.clear()
         connectedIps.clear()
+        connectedPorts.clear()
         connecting.clear()
-        discovered.clear()
+        seenTargets.clear()
         pairAttempted.clear()
+        backoff.resetAll()
         ioScope.cancel()
     }
-    
-    fun pauseDiscovery() {
-        scanner.stop()
+
+    /** A LAN-capable network appeared: forget old failures and go straight to known desktops. */
+    fun onNetworkAvailable() {
+        lanAvailable = true
+        backoff.resetAll()
+        updateScanner(rebind = true)
+        reconnectKnownPeers()
     }
 
-    fun resumeDiscovery() {
-        if (activeConnections.isEmpty()) {
-            scanner.start()
+    /**
+     * Every LAN-capable network is gone. The sockets are dead even though the kernel
+     * would take a while to say so, so close them now and let the monitors clean up.
+     */
+    fun onAllNetworksLost() {
+        lanAvailable = false
+        activeConnections.values.forEach { it.close() }
+    }
+
+    /** The phone was picked up: retry any desktop that is not connected right now. */
+    fun onScreenOn() {
+        backoff.resetAll()
+        reconnectKnownPeers()
+    }
+
+    /**
+     * Run discovery only while it can help: when there are no paired desktops yet, or a
+     * paired one is not connected. With everyone connected the socket is closed, so the
+     * desktops' periodic broadcasts are dropped by the kernel without waking this app.
+     */
+    private fun updateScanner(rebind: Boolean = false) {
+        val peers = trustedPeers.all()
+        val needed = peers.isEmpty() || peers.any { activeConnections[it.deviceId]?.isConnected != true }
+        when {
+            !needed -> scanner.stop()
+            rebind -> scanner.restart()
+            else -> scanner.start()
         }
     }
 
-    /** Force a (re)connect to the given device. */
-    fun connect(device: BroadcastMessage) {
-        if (!connecting.add(device.deviceId)) return
-        if (activeConnections[device.deviceId]?.isConnected == true) {
-            connecting.remove(device.deviceId)
-            return
+    /** Try every paired desktop at the address it was last reached at; no broadcast needed. */
+    private fun reconnectKnownPeers() {
+        ioScope.launch {
+            trustedPeers.all().forEach { peer -> launch { reconnectPeer(peer) } }
         }
+    }
+
+    private fun reconnectPeer(peer: TrustedPeer) {
+        // Without a LAN network these attempts would only probe private addresses over cellular.
+        if (!lanAvailable) return
+        val address = peerAddresses.get(peer.deviceId) ?: return
+        if (!shouldConnect(peer.deviceId, paired = true)) return
+        val device = BroadcastMessage(
+            ip = address.ip,
+            name = peer.name,
+            port = address.port,
+            deviceId = peer.deviceId,
+            os = peer.os,
+        )
+        connect(device, manual = false, quietUnreachable = true)
+    }
+
+    /**
+     * Connect to [device]. [manual] attempts (the user asked) ignore and reset the
+     * retry throttle. [quietUnreachable] hides "could not connect" for speculative
+     * attempts to a remembered address, which usually just means the desktop is off.
+     */
+    fun connect(device: BroadcastMessage, manual: Boolean = true, quietUnreachable: Boolean = false) {
+        val id = device.deviceId
+        val target = "${device.ip}:${device.port}"
+        if (manual) backoff.reset(id) else if (!backoff.canAttempt(id, target)) return
+        if (!connecting.add(id)) return
+        try {
+            attemptConnect(device, target, quietUnreachable)
+        } finally {
+            connecting.remove(id)
+        }
+    }
+
+    private fun attemptConnect(device: BroadcastMessage, target: String, quietUnreachable: Boolean) {
+        if (activeConnections[device.deviceId]?.isConnected == true) return
 
         // Pairings made before certificate pinning existed have nothing to pin to. Drop
         // them so the user pairs again over the encrypted channel.
@@ -140,7 +218,6 @@ class SyncConnector(
         if (stored != null && stored.certFingerprint.isEmpty()) {
             trustedPeers.remove(device.deviceId)
             listener(Event.ConnectFailed(device, "Security upgrade: please pair with this desktop again."))
-            connecting.remove(device.deviceId)
             return
         }
         val pin = stored?.certFingerprint?.let { PinnedTls.hexToBytes(it) }
@@ -152,30 +229,43 @@ class SyncConnector(
                 listener(Event.PairingRequested(device, code))
             }) {
                 is PairingSession.Result.Connected -> {
+                    tcp.markEstablished()
+                    backoff.onSuccess(device.deviceId)
+                    peerAddresses.put(device.deviceId, device.ip, device.port)
+                    // A connection reached through a remembered address was never announced.
+                    if (seenTargets.put(device.deviceId, target) != target) {
+                        listener(Event.DeviceDiscovered(device, true))
+                    }
                     activeConnections[device.deviceId]?.close()
                     activeConnections[device.deviceId] = tcp
                     connectedIps[device.deviceId] = device.ip
+                    connectedPorts[device.deviceId] = device.port
                     listener(Event.Connected(device, result.pairedBefore))
-                    if (activeConnections.isNotEmpty()) {
-                        scanner.stop()
-                    }
+                    updateScanner()
                     ioScope.launch {
                         monitorConnection(device, tcp)
                     }
                 }
                 is PairingSession.Result.PairRejected -> {
+                    backoff.onFailure(device.deviceId, target)
                     listener(Event.PairRejected(device, result.reason))
                     tcp.close()
                 }
                 is PairingSession.Result.Failed -> {
+                    backoff.onFailure(device.deviceId, target)
                     listener(Event.ConnectFailed(device, result.reason))
                     tcp.close()
                 }
             }
         } else {
-            listener(Event.ConnectFailed(device, tcp.failure ?: "Could not open secure connection"))
+            backoff.onFailure(device.deviceId, target)
+            // A remembered address is a guess: the desktop may be off, or the address may
+            // now belong to another machine (which also fails the certificate pin). Only
+            // an address the desktop announced itself is worth telling the user about.
+            if (!quietUnreachable) {
+                listener(Event.ConnectFailed(device, tcp.failure ?: "Could not open secure connection"))
+            }
         }
-        connecting.remove(device.deviceId)
     }
 
     fun unpair(deviceId: String) {
@@ -189,6 +279,9 @@ class SyncConnector(
             }
         }
         trustedPeers.remove(deviceId)
+        peerAddresses.remove(deviceId)
+        backoff.reset(deviceId)
+        updateScanner()
     }
 
     fun sendClipboard(text: String) {
@@ -222,6 +315,16 @@ class SyncConnector(
     fun isConnectedPeerAddress(host: String?): Boolean {
         if (host == null) return false
         return connectedIps.values.any { it == host }
+    }
+
+    /** Pinned TLS endpoint of the currently connected desktop for encrypted media streams. */
+    fun currentTlsStreamTarget(): sols.sync.system.StreamAuth.TlsStreamTarget? {
+        val entry = connectedIps.entries.firstOrNull() ?: return null
+        val deviceId = entry.key
+        val ip = entry.value
+        val port = connectedPorts[deviceId] ?: NetworkConfig.DEFAULT_TCP_PORT
+        val pin = trustedPeers.get(deviceId)?.certFingerprint?.let { PinnedTls.hexToBytes(it) } ?: return null
+        return sols.sync.system.StreamAuth.TlsStreamTarget(ip, port, pin)
     }
 
     fun sendCameraStreamStarted(port: Int, useAdb: Boolean = false, token: String = ""): Boolean {
@@ -333,6 +436,7 @@ class SyncConnector(
         val digest: java.security.MessageDigest = java.security.MessageDigest.getInstance("SHA-256")
         var received = 0L
         var lastPercent = -1
+        var lastEmitAt = 0L
 
         fun discard() {
             try { out.close() } catch (_: Exception) {}
@@ -382,7 +486,10 @@ class SyncConnector(
                                 current.out.write(bytes)
                                 current.digest.update(bytes)
                                 val pct = if (current.total > 0) ((current.received * 100) / current.total).toInt() else 100
-                                if (pct != current.lastPercent) {
+                                val now = android.os.SystemClock.elapsedRealtime()
+                                // Also refresh by time so speed stays live on slow links.
+                                if (pct != current.lastPercent || now - current.lastEmitAt >= 500) {
+                                    current.lastEmitAt = now
                                     current.lastPercent = pct
                                     listener(Event.FileTransferProgress(device, current.file.name, current.received, current.total))
                                 }
@@ -469,6 +576,7 @@ class SyncConnector(
                     is ServerMessage.Unpair -> {
                         Log.i(TAG, "Received Unpair from desktop")
                         trustedPeers.remove(device.deviceId)
+                        peerAddresses.remove(device.deviceId)
                         tcp.close()
                         break
                     }
@@ -489,12 +597,23 @@ class SyncConnector(
             Log.e(TAG, "Connection monitor error for ${device.deviceId}", e)
         } finally {
             tcp.close()
-            activeConnections.remove(device.deviceId)
-            connectedIps.remove(device.deviceId)
-            if (activeConnections.isEmpty()) {
-                scanner.start()
+            // Only clean up if this connection is still the current one; a newer
+            // connection to the same desktop must not be torn down by an old monitor.
+            if (activeConnections.remove(device.deviceId, tcp)) {
+                connectedIps.remove(device.deviceId)
+                connectedPorts.remove(device.deviceId)
+                updateScanner()
+                listener(Event.ConnectFailed(device, "Connection lost"))
+                scheduleReconnect(device.deviceId)
             }
-            listener(Event.ConnectFailed(device, "Connection lost"))
+        }
+    }
+
+    /** One quick retry after a drop (desktop restarted, Wi-Fi blip); later retries are event-driven. */
+    private fun scheduleReconnect(deviceId: String) {
+        ioScope.launch {
+            delay(RECONNECT_DELAY_MS)
+            trustedPeers.get(deviceId)?.let { reconnectPeer(it) }
         }
     }
 
@@ -545,6 +664,7 @@ class SyncConnector(
 
     private companion object {
         const val TAG = "SyncConnector"
+        const val RECONNECT_DELAY_MS = 1_500L
         /** Raw file bytes per FileChunk message. */
         const val FILE_CHUNK_BYTES = 256 * 1024
     }

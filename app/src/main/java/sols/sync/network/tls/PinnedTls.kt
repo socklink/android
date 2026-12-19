@@ -1,5 +1,6 @@
 package sols.sync.network.tls
 
+import sols.sync.network.SocketTuning
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.security.MessageDigest
@@ -66,6 +67,8 @@ object PinnedTls {
         try {
             raw.connect(InetSocketAddress(host, port), timeoutMs)
             raw.soTimeout = timeoutMs
+            // Must happen on the plain socket, before it is wrapped in TLS.
+            SocketTuning.enableKeepAlive(raw)
             val ssl = context.socketFactory.createSocket(raw, host, port, true) as SSLSocket
             val supported = ssl.supportedProtocols.toSet()
             ssl.enabledProtocols = listOf("TLSv1.3", "TLSv1.2").filter { it in supported }.toTypedArray()

@@ -41,6 +41,7 @@ import java.util.concurrent.ConcurrentHashMap
 class MainActivity : AppCompatActivity() {
 
     private lateinit var statusView: TextView
+    private val transferViews by lazy { TransferViews(this, findViewById(R.id.transfer_container)) }
     private lateinit var pairedContainer: LinearLayout
     private lateinit var pairedEmpty: TextView
     private lateinit var discoveredContainer: LinearLayout
@@ -82,7 +83,9 @@ class MainActivity : AppCompatActivity() {
         enableEdgeToEdge()
         setContentView(R.layout.activity_main)
         ViewCompat.setOnApplyWindowInsetsListener(findViewById(R.id.main)) { v, insets ->
-            val systemBars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            val systemBars = insets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+            )
             v.setPadding(systemBars.left, systemBars.top, systemBars.right, systemBars.bottom)
             insets
         }
@@ -120,6 +123,7 @@ class MainActivity : AppCompatActivity() {
             IntentFilter(SyncService.ACTION_STATE_CHANGED)
         )
         refreshList()
+        transferViews.start()
     }
 
     override fun onResume() {
@@ -128,6 +132,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onStop() {
+        transferViews.stop()
         LocalBroadcastManager.getInstance(this).unregisterReceiver(stateReceiver)
         super.onStop()
     }

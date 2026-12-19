@@ -84,7 +84,9 @@ class TerminalActivity : AppCompatActivity() {
         deviceId = intent.getStringExtra(EXTRA_DEVICE_ID) ?: run { finish(); return }
 
         ViewCompat.setOnApplyWindowInsetsListener(findViewById(R.id.terminal_root)) { v, insets ->
-            val systemBars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            val systemBars = insets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+            )
             val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
             val bottomPadding = if (ime.bottom > 0) ime.bottom else systemBars.bottom
             v.setPadding(systemBars.left, systemBars.top, systemBars.right, bottomPadding)

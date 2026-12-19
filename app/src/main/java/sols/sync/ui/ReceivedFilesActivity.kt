@@ -89,7 +89,9 @@ class ReceivedFilesActivity : AppCompatActivity() {
         setContentView(R.layout.activity_received_files)
 
         ViewCompat.setOnApplyWindowInsetsListener(findViewById(R.id.received_files_root)) { v, insets ->
-            val systemBars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            val systemBars = insets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+            )
             v.setPadding(systemBars.left, systemBars.top, systemBars.right, systemBars.bottom)
             insets
         }

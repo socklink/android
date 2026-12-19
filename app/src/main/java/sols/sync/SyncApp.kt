@@ -24,6 +24,9 @@ class SyncApp : Application() {
     /** Application-level cache of terminal information for devices. */
     val terminalInfos = ConcurrentHashMap<String, TerminalInfo>()
 
+    /** Running file transfers, keyed by TransferStatus.key. */
+    val transfers = ConcurrentHashMap<String, sols.sync.system.TransferStatus>()
+
     var isCameraStreaming = false
     var cameraStreamingPort = 0
     var isMicStreaming = false

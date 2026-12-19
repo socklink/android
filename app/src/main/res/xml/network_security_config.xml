@@ -1,12 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  The sync and terminal connections use TLS with a pinned certificate (see PinnedTls)
-  and do not rely on the platform trust store. Cleartext stays allowed only because the
-  desktop's "listen through phone" audio stream is a plain HTTP URL on the local network
-  (protected by a one-time token and an address check on the desktop).
+  Sync, terminal, camera, microphone, and desktop audio connections all use TLS with a
+  pinned certificate (see PinnedTls) and do not permit cleartext network traffic.
 -->
 <network-security-config>
-    <base-config cleartextTrafficPermitted="true">
+    <base-config cleartextTrafficPermitted="false">
         <trust-anchors>
             <certificates src="system" />
         </trust-anchors>

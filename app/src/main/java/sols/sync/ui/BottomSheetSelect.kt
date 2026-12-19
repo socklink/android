@@ -121,7 +121,7 @@ class BottomSheetSelect : BottomSheetDialogFragment() {
                 holder.flIconContainer.visibility = View.GONE
             }
 
-            val primaryColor = getColorAttr(context, com.google.android.material.R.attr.colorPrimary)
+            val primaryColor = getColorAttr(context, androidx.appcompat.R.attr.colorPrimary)
             val onPrimaryColor = getColorAttr(context, com.google.android.material.R.attr.colorOnPrimary)
             val primaryContainerColor = getColorAttr(context, com.google.android.material.R.attr.colorPrimaryContainer)
             val surfaceVariantColor = getColorAttr(context, com.google.android.material.R.attr.colorSurfaceVariant)

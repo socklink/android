@@ -51,7 +51,9 @@ class TcpClient : Closeable {
             val conn = PinnedTls.connect(host, port, timeoutMs, pinnedFingerprint)
             val s: Socket = conn.socket
             serverFingerprint = conn.fingerprint
-            s.soTimeout = 120_000
+            // Covers the pairing wait (the desktop allows 120 s for approval). Once the
+            // session is established, [markEstablished] removes the timeout.
+            s.soTimeout = HANDSHAKE_READ_TIMEOUT_MS
             socket = s
             reader = BufferedReader(InputStreamReader(s.getInputStream(), Charsets.UTF_8))
             writer = BufferedWriter(OutputStreamWriter(s.getOutputStream(), Charsets.UTF_8))
@@ -65,6 +67,15 @@ class TcpClient : Closeable {
             Log.e(TAG, "Failed to connect to $host:$port", e)
             false
         }
+    }
+
+    /**
+     * Called once authentication/pairing succeeded. An idle session is normal, so from
+     * here on reads block until data arrives; a vanished desktop is detected by TCP
+     * keepalive (see [sols.sync.network.SocketTuning]) instead of by an app timeout.
+     */
+    fun markEstablished() {
+        try { socket?.soTimeout = 0 } catch (_: Exception) {}
     }
 
     @Synchronized
@@ -116,5 +127,6 @@ class TcpClient : Closeable {
 
     private companion object {
         const val TAG = "TcpClient"
+        const val HANDSHAKE_READ_TIMEOUT_MS = 150_000
     }
 }

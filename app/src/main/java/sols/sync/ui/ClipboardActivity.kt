@@ -40,7 +40,9 @@ class ClipboardActivity : AppCompatActivity() {
         setContentView(R.layout.activity_clipboard)
 
         ViewCompat.setOnApplyWindowInsetsListener(findViewById(R.id.clipboard_root)) { v, insets ->
-            val systemBars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            val systemBars = insets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+            )
             v.setPadding(systemBars.left, systemBars.top, systemBars.right, systemBars.bottom)
             insets
         }

@@ -41,6 +41,9 @@ sealed class ClientMessage {
     object CameraStreamStopped : ClientMessage()
     data class MicStreamStarted(val port: Int, val sampleRate: Int = 44100, val channels: Int = 1, val useAdb: Boolean = false, val token: String = "") : ClientMessage()
     object MicStreamStopped : ClientMessage()
+    data class CameraStreamAttach(val token: String) : ClientMessage()
+    data class MicStreamAttach(val token: String) : ClientMessage()
+    data class AudioStreamAttach(val token: String) : ClientMessage()
     data class AudioStreamRequest(val start: Boolean) : ClientMessage()
     data class ClipboardImage(val base64Data: String) : ClientMessage()
     data class CameraConfigState(
@@ -125,6 +128,18 @@ sealed class ClientMessage {
             }
             is MicStreamStopped -> {
                 json.put("type", "MicStreamStopped")
+            }
+            is CameraStreamAttach -> {
+                json.put("type", "CameraStreamAttach")
+                json.put("token", token)
+            }
+            is MicStreamAttach -> {
+                json.put("type", "MicStreamAttach")
+                json.put("token", token)
+            }
+            is AudioStreamAttach -> {
+                json.put("type", "AudioStreamAttach")
+                json.put("token", token)
             }
             is AudioStreamRequest -> {
                 json.put("type", "AudioStreamRequest")

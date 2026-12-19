@@ -23,4 +23,5 @@ app/google-services.json
 *.hprof
 **/release/
 output-metadata.json
-baselineProfiles/
+baselineProfiles
+keystore.properties

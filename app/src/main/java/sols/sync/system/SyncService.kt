@@ -24,6 +24,7 @@ import android.support.v4.media.MediaMetadataCompat
 import sols.sync.R
 import sols.sync.SyncApp
 import sols.sync.network.SyncConnector
+import sols.sync.network.NetworkMonitor
 import sols.sync.ui.MainActivity
 import sols.sync.ui.ReceivedFilesActivity
 
@@ -65,6 +66,7 @@ class SyncService : Service() {
     private var cancelUpload = false
     private val sendQueue = java.util.concurrent.LinkedBlockingQueue<SendFileTask>()
     private var sendThread: Thread? = null
+    private val downloadMeters = java.util.concurrent.ConcurrentHashMap<String, TransferMeter>()
     
     companion object {
         const val ACTION_STATE_CHANGED = "sols.sync.STATE_CHANGED"
@@ -92,12 +94,15 @@ class SyncService : Service() {
         const val ACTION_RESTART_AUDIO_STREAM = "sols.sync.ACTION_RESTART_AUDIO_STREAM"
         const val ACTION_AUDIO_STREAM_ERROR = "sols.sync.ACTION_AUDIO_STREAM_ERROR"
         const val EXTRA_ERROR_MESSAGE = "error_message"
+        const val ACTION_TRANSFER_PROGRESS = "sols.sync.TRANSFER_PROGRESS"
         private const val CHANNEL_ID = "sync_service_channel"
         private const val MEDIA_CHANNEL_ID = "sync_media_channel"
         private const val UPLOAD_CHANNEL_ID = "sync_upload_channel"
         private const val NOTIFICATION_ID = 1
         private const val MEDIA_NOTIFICATION_ID = 2
         private const val UPLOAD_NOTIFICATION_ID = 3
+        // Separate from uploads so a simultaneous send and receive don't overwrite each other.
+        private const val DOWNLOAD_NOTIFICATION_ID = 4
  
         // Media command action extras
         private const val MEDIA_CMD_PREV = "sols.sync.MEDIA_CMD_PREV"
@@ -112,10 +117,8 @@ class SyncService : Service() {
  
     private val screenStateReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
-            when (intent.action) {
-                Intent.ACTION_SCREEN_OFF -> connector.pauseDiscovery()
-                Intent.ACTION_SCREEN_ON -> connector.resumeDiscovery()
-            }
+            // Screen-off needs no handling: nothing here polls, so there is nothing to pause.
+            if (intent.action == Intent.ACTION_SCREEN_ON) connector.onScreenOn()
         }
     }
 
@@ -133,7 +136,6 @@ class SyncService : Service() {
         
         val filter = IntentFilter().apply {
             addAction(Intent.ACTION_SCREEN_ON)
-            addAction(Intent.ACTION_SCREEN_OFF)
         }
         registerReceiver(screenStateReceiver, filter)
         
@@ -185,7 +187,47 @@ class SyncService : Service() {
     
     private var lastReceivedClipboard: String? = null
 
+    private var networkMonitor: NetworkMonitor? = null
+    private var started = false
+
+    /**
+     * Enter the foreground and start the connector, once. Every command goes through
+     * here first: if the system recycled the service and the next intent is a
+     * notification button or tile tap, the service must still become a foreground
+     * service (it may have been started with startForegroundService) and reconnect.
+     */
+    private fun ensureStarted() {
+        if (started) return
+        started = true
+
+        enterForeground()
+        connector.start()
+
+        // Wake on network changes instead of polling: the system calls back when Wi-Fi
+        // joins (reconnect straight away) or the last network disappears (drop dead sockets).
+        networkMonitor = NetworkMonitor(this, object : NetworkMonitor.Listener {
+            override fun onNetworkAvailable() = connector.onNetworkAvailable()
+            override fun onAllNetworksLost() = connector.onAllNetworksLost()
+        }).also { it.start() }
+    }
+
+    private fun enterForeground() {
+        val notification = createNotification("Searching for devices...")
+        // Start Foreground Service depending on the Android version
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val type = if (Build.VERSION.SDK_INT >= 34) // UPSIDE_DOWN_CAKE is API 34
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
+            else
+                0
+            startForeground(NOTIFICATION_ID, notification, type)
+        } else {
+            startForeground(NOTIFICATION_ID, notification)
+        }
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val firstStart = !started
+        ensureStarted()
         when (intent?.action) {
             ACTION_SEND_CLIPBOARD -> {
                 val text = intent.getStringExtra(EXTRA_CLIPBOARD_TEXT)
@@ -292,7 +334,7 @@ class SyncService : Service() {
                 cancelUpload = true
                 sendThread?.interrupt()
                 sendQueue.clear()
-                dismissUploadNotification()
+                clearUpload()
                 Handler(Looper.getMainLooper()).post {
                     android.widget.Toast.makeText(this, "Transfer cancelled", android.widget.Toast.LENGTH_SHORT).show()
                 }
@@ -309,29 +351,20 @@ class SyncService : Service() {
                 return START_STICKY
             }
         }
-        val notification = createNotification("Searching for devices...")
-        
-        // Start Foreground Service depending on the Android version
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            val type = if (Build.VERSION.SDK_INT >= 34) // UPSIDE_DOWN_CAKE is API 34
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
-            else
-                0
-            startForeground(NOTIFICATION_ID, notification, type)
-        } else {
-            startForeground(NOTIFICATION_ID, notification)
-        }
-        
-        connector.start()
-        
+        // A plain start (the app was opened) must answer startForegroundService() again.
+        if (!firstStart) enterForeground()
         // Return START_STICKY to restart the service if the system kills it
         return START_STICKY
     }
 
     override fun onDestroy() {
+        clearUpload()
+        downloadMeters.keys.toList().forEach { clearDownload(it) }
         stopScreenshotObserver()
         stopCameraStream()
         stopAudioStream()
+        networkMonitor?.stop()
+        networkMonitor = null
         connector.stop()
         mediaSessionCompat?.release()
         systemVolumeSessionCompat?.release()
@@ -392,7 +425,9 @@ class SyncService : Service() {
             height = height,
             targetFps = fps,
             rotation = rotation,
-            isAllowedPeer = { addr -> addr.isLoopbackAddress || connector.isConnectedPeerAddress(addr.hostAddress) },
+            useAdb = useAdb,
+            tlsTarget = if (useAdb) null else connector.currentTlsStreamTarget(),
+            isAllowedPeer = { addr -> useAdb && addr.isLoopbackAddress },
             onStarted = { port, token ->
                 val app = application as SyncApp
                 app.isCameraStreaming = true
@@ -401,7 +436,7 @@ class SyncService : Service() {
                 val statusMsg = if (useAdb) {
                     "Camera streaming active via ADB on port $port"
                 } else {
-                    "Camera streaming active on port $port"
+                    "Camera streaming active (TLS encrypted)"
                 }
                 updateNotification(statusMsg)
                 LocalBroadcastManager.getInstance(this).sendBroadcast(Intent(ACTION_STATE_CHANGED))
@@ -458,7 +493,9 @@ class SyncService : Service() {
             sampleRate = sampleRate,
             channels = channels,
             enableNoiseSuppressor = noiseSuppressor,
-            isAllowedPeer = { addr -> addr.isLoopbackAddress || connector.isConnectedPeerAddress(addr.hostAddress) },
+            useAdb = useAdb,
+            tlsTarget = if (useAdb) null else connector.currentTlsStreamTarget(),
+            isAllowedPeer = { addr -> useAdb && addr.isLoopbackAddress },
             onStarted = { port, token ->
                 val app = application as SyncApp
                 app.isMicStreaming = true
@@ -467,7 +504,7 @@ class SyncService : Service() {
                 val statusMsg = if (useAdb) {
                     "Microphone streaming active via ADB on port $port"
                 } else {
-                    "Microphone streaming active on port $port"
+                    "Microphone streaming active (TLS encrypted)"
                 }
                 updateNotification(statusMsg)
                 LocalBroadcastManager.getInstance(this).sendBroadcast(Intent(ACTION_STATE_CHANGED))
@@ -528,25 +565,29 @@ class SyncService : Service() {
         lastAudioToken = token
         
         audioStreamThread = Thread {
-            var urlConnection: java.net.HttpURLConnection? = null
+            var sslSocket: javax.net.ssl.SSLSocket? = null
             var inputStream: java.io.InputStream? = null
             try {
-                android.util.Log.i("SyncService", "Starting audio stream from $ip:$port")
-                // The desktop only serves requests whose path is the one-time stream token.
-                val url = java.net.URL("http://$ip:$port/$token")
-                urlConnection = url.openConnection() as java.net.HttpURLConnection
-                urlConnection.connectTimeout = 5000
-                urlConnection.readTimeout = 5000
-                
-                val responseCode = urlConnection.responseCode
-                if (responseCode != 200) {
-                    android.util.Log.e("SyncService", "Audio stream failed with HTTP response code: $responseCode")
-                    notifyAudioStreamFailure(deviceId, "Desktop failed to start audio stream (HTTP $responseCode). Check desktop audio device.")
+                android.util.Log.i("SyncService", "Starting encrypted audio stream from $ip:$port")
+                val pin = TrustedPeersStore(applicationContext).get(deviceId)
+                    ?.certFingerprint
+                    ?.let { sols.sync.network.tls.PinnedTls.hexToBytes(it) }
+                if (pin == null) {
+                    notifyAudioStreamFailure(deviceId, "Desktop certificate pin missing. Please re-pair.")
                     return@Thread
                 }
-                
-                inputStream = urlConnection.inputStream
-                android.util.Log.i("SyncService", "Connected to audio stream, reading WAV header...")
+                val target = StreamAuth.TlsStreamTarget(ip, port, pin)
+                val attachJson = sols.sync.network.protocol.ClientMessage.AudioStreamAttach(token).toJson()
+                sslSocket = StreamAuth.openTlsStreamSocket(
+                    target = target,
+                    attachPayloadJson = attachJson,
+                    handshakeTimeoutMs = 5000,
+                    ackTimeoutMs = 10_000,
+                )
+                sslSocket.soTimeout = 5000
+
+                inputStream = sslSocket.inputStream
+                android.util.Log.i("SyncService", "Connected to encrypted audio stream, reading WAV header...")
                 
                 // Read and parse the 44-byte WAV header
                 val header = ByteArray(44)
@@ -659,7 +700,7 @@ class SyncService : Service() {
                     trackToRelease?.release()
                 } catch (_: Exception) {}
                 try { inputStream?.close() } catch (_: Exception) {}
-                try { urlConnection?.disconnect() } catch (_: Exception) {}
+                try { sslSocket?.close() } catch (_: Exception) {}
                 Handler(Looper.getMainLooper()).post { 
                     if (isAudioStreaming) {
                         stopAudioStream() 
@@ -801,16 +842,24 @@ class SyncService : Service() {
                 return // Do not update notification
             }
             is SyncConnector.Event.FileTransferStarted -> {
-                showDownloadProgressNotification(event.filename, 0, true)
+                downloadMeters[event.device.deviceId] = TransferMeter()
+                publishTransfer(
+                    TransferStatus(event.device.deviceId, event.filename, false, 0, event.totalBytes, 0)
+                )
                 "Downloading: ${event.filename}"
             }
             is SyncConnector.Event.FileTransferProgress -> {
-                val pct = if (event.totalBytes > 0) ((event.bytesReceived * 100) / event.totalBytes).toInt() else 100
-                showDownloadProgressNotification(event.filename, pct, false)
+                val speed = downloadMeters.getOrPut(event.device.deviceId) { TransferMeter() }
+                    .update(event.bytesReceived, event.totalBytes)
+                if (speed != null) {
+                    publishTransfer(
+                        TransferStatus(event.device.deviceId, event.filename, false, event.bytesReceived, event.totalBytes, speed)
+                    )
+                }
                 return // Do not update main status notification during active transfer
             }
             is SyncConnector.Event.FileTransferFinished -> {
-                dismissDownloadNotification()
+                clearDownload(event.device.deviceId)
                 if (event.success) {
                     val downloadsDir = android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS)
                     showFileReceivedNotification(java.io.File(downloadsDir, event.filename))
@@ -1210,7 +1259,7 @@ class SyncService : Service() {
                 } catch (e: InterruptedException) {
                     // Thread interrupted, stop sending
                 } finally {
-                    dismissUploadNotification()
+                    clearUpload()
                     sendQueue.clear()
                     synchronized(this) {
                         sendThread = null
@@ -1223,18 +1272,28 @@ class SyncService : Service() {
 
     private fun sendFileToDeviceSynchronous(deviceId: String, uri: android.net.Uri) {
         val filename = getFileName(uri) ?: "file"
+        if (!sols.sync.ui.ShareActivity.isFdOutsidePrivateAppDirs(this, uri)) {
+            android.util.Log.w("SyncService", "Blocked attempt to send file outside permitted storage")
+            Handler(Looper.getMainLooper()).post {
+                android.widget.Toast.makeText(this, "Blocked invalid file URI", android.widget.Toast.LENGTH_SHORT).show()
+            }
+            return
+        }
         try {
-            showUploadProgressNotification(filename, 0, true)
+            publishTransfer(
+                TransferStatus(deviceId, filename, true, 0, 0, 0, sendQueue.size, preparing = true)
+            )
             val fileSize = resolveFileSize(uri)
 
-            var lastPercent = -1
+            val meter = TransferMeter()
             val success = connector.sendFileChunked(
                 deviceId, filename, uri, contentResolver, fileSize,
                 onProgress = { sent ->
-                    val pct = if (fileSize > 0) ((sent * 100) / fileSize).toInt() else 100
-                    if (pct != lastPercent) {
-                        lastPercent = pct
-                        showUploadProgressNotification(filename, pct, false)
+                    val speed = meter.update(sent, fileSize)
+                    if (speed != null && !cancelUpload) {
+                        publishTransfer(
+                            TransferStatus(deviceId, filename, true, sent, fileSize, speed, sendQueue.size)
+                        )
                     }
                 },
                 cancelCheck = { cancelUpload || Thread.currentThread().isInterrupted }
@@ -1274,55 +1333,57 @@ class SyncService : Service() {
         }
     }
 
-    private fun showUploadProgressNotification(filename: String, progressPercent: Int, isIndeterminate: Boolean) {
-        val cancelIntent = Intent(this, SyncService::class.java).apply {
-            action = ACTION_CANCEL_SEND
-        }
-        val cancelPendingIntent = PendingIntent.getService(
-            this,
-            0,
-            cancelIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
+    /** Show a transfer's progress in its notification and in any open screen. */
+    private fun publishTransfer(status: TransferStatus) {
+        (application as SyncApp).transfers[status.key] = status
+        showTransferNotification(status)
+        LocalBroadcastManager.getInstance(this).sendBroadcast(Intent(ACTION_TRANSFER_PROGRESS))
+    }
 
-        val queueSize = sendQueue.size
-        val contentText = if (queueSize > 0) {
-            "Uploading... ($queueSize more in queue)"
+    private fun showTransferNotification(status: TransferStatus) {
+        val detail = status.detail()
+        val expanded = if (detail.isEmpty()) status.summary() else "${status.summary()}\n$detail"
+        val builder = NotificationCompat.Builder(this, UPLOAD_CHANNEL_ID)
+            .setContentTitle(status.title)
+            .setContentText(status.summary())
+            .setStyle(NotificationCompat.BigTextStyle().bigText(expanded))
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setOngoing(true)
+            .setShowWhen(false)
+            .setProgress(100, status.percent, status.preparing)
+            .setOnlyAlertOnce(true)
+
+        if (status.isUpload) {
+            val cancelIntent = Intent(this, SyncService::class.java).apply {
+                action = ACTION_CANCEL_SEND
+            }
+            val cancelPendingIntent = PendingIntent.getService(
+                this,
+                0,
+                cancelIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            builder.addAction(0, "Cancel", cancelPendingIntent)
+            notificationManager.notify(UPLOAD_NOTIFICATION_ID, builder.build())
         } else {
-            "Uploading..."
+            notificationManager.notify(status.deviceId, DOWNLOAD_NOTIFICATION_ID, builder.build())
         }
-
-        val notification = NotificationCompat.Builder(this, UPLOAD_CHANNEL_ID)
-            .setContentTitle(filename)
-            .setContentText(contentText)
-            .setSmallIcon(R.mipmap.ic_launcher)
-            .setOngoing(true)
-            .setProgress(100, progressPercent, isIndeterminate)
-            .addAction(0, "Cancel", cancelPendingIntent)
-            .setOnlyAlertOnce(true)
-            .build()
-
-        notificationManager.notify(UPLOAD_NOTIFICATION_ID, notification)
     }
 
-    private fun dismissUploadNotification() {
+    private fun clearUpload() {
         notificationManager.cancel(UPLOAD_NOTIFICATION_ID)
+        removeTransfer("up")
     }
 
-    private fun showDownloadProgressNotification(filename: String, progressPercent: Int, isIndeterminate: Boolean) {
-        val notification = NotificationCompat.Builder(this, UPLOAD_CHANNEL_ID)
-            .setContentTitle("Downloading: $filename")
-            .setContentText("Receiving file...")
-            .setSmallIcon(R.mipmap.ic_launcher)
-            .setOngoing(true)
-            .setProgress(100, progressPercent, isIndeterminate)
-            .setOnlyAlertOnce(true)
-            .build()
-        notificationManager.notify(UPLOAD_NOTIFICATION_ID, notification)
+    private fun clearDownload(deviceId: String) {
+        downloadMeters.remove(deviceId)
+        notificationManager.cancel(deviceId, DOWNLOAD_NOTIFICATION_ID)
+        removeTransfer("down:$deviceId")
     }
 
-    private fun dismissDownloadNotification() {
-        notificationManager.cancel(UPLOAD_NOTIFICATION_ID)
+    private fun removeTransfer(key: String) {
+        (application as SyncApp).transfers.remove(key)
+        LocalBroadcastManager.getInstance(this).sendBroadcast(Intent(ACTION_TRANSFER_PROGRESS))
     }
 
     private fun getFileName(uri: android.net.Uri): String? {

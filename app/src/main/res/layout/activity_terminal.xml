@@ -4,7 +4,6 @@
     android:id="@+id/terminal_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:fitsSystemWindows="true"
     android:background="#121212">
 
     <com.google.android.material.appbar.AppBarLayout

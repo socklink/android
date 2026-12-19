@@ -62,6 +62,10 @@ class DeviceDetailActivity : AppCompatActivity() {
         uri?.let { handleSelectedFile(it) }
     }
 
+    private val transferViews by lazy {
+        TransferViews(this, findViewById(R.id.transfer_container)) { deviceId }
+    }
+
     private val stateReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             updateUi()
@@ -90,7 +94,9 @@ class DeviceDetailActivity : AppCompatActivity() {
         setContentView(R.layout.activity_device_detail)
 
         ViewCompat.setOnApplyWindowInsetsListener(findViewById(R.id.device_detail_root)) { v, insets ->
-            val systemBars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            val systemBars = insets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+            )
             v.setPadding(systemBars.left, systemBars.top, systemBars.right, systemBars.bottom)
             insets
         }
@@ -251,9 +257,11 @@ class DeviceDetailActivity : AppCompatActivity() {
             IntentFilter(SyncService.ACTION_AUDIO_STREAM_ERROR)
         )
         updateUi()
+        transferViews.start()
     }
 
     override fun onStop() {
+        transferViews.stop()
         LocalBroadcastManager.getInstance(this).unregisterReceiver(stateReceiver)
         LocalBroadcastManager.getInstance(this).unregisterReceiver(audioErrorReceiver)
         super.onStop()
@@ -314,7 +322,11 @@ class DeviceDetailActivity : AppCompatActivity() {
         if (state == "Connected") {
             btnCamera.alpha = 1.0f
             if (app.isCameraStreaming) {
-                tvCameraStatus.text = "Streaming on port ${app.cameraStreamingPort} • Tap to configure / stop"
+                tvCameraStatus.text = if (app.cameraStreamingPort > 0) {
+                    "Streaming via ADB on port ${app.cameraStreamingPort} • Tap to configure / stop"
+                } else {
+                    "Streaming (Encrypted TLS) • Tap to configure / stop"
+                }
             } else {
                 tvCameraStatus.text = "Tap to configure or start camera stream"
             }

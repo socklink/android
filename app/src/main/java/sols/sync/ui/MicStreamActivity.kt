@@ -77,7 +77,9 @@ class MicStreamActivity : AppCompatActivity() {
         deviceId = intent.getStringExtra(EXTRA_DEVICE_ID) ?: ""
 
         ViewCompat.setOnApplyWindowInsetsListener(findViewById(R.id.mic_stream_root)) { v, insets ->
-            val systemBars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            val systemBars = insets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+            )
             v.setPadding(systemBars.left, systemBars.top, systemBars.right, systemBars.bottom)
             insets
         }
@@ -187,8 +189,7 @@ class MicStreamActivity : AppCompatActivity() {
         cardPermission.visibility = if (hasPermission) View.GONE else View.VISIBLE
 
         if (isStreaming) {
-            val ip = getWifiIpAddress() ?: "127.0.0.1"
-            tvStreamAddress.text = "$ip:$port"
+            tvStreamAddress.text = if (port > 0) "127.0.0.1:$port (ADB USB)" else "Encrypted TLS over Wi-Fi"
             tvStreamStatus.text = "ACTIVE STREAMING"
             tvStreamStatus.setTextColor(ContextCompat.getColor(this, android.R.color.holo_green_dark))
             btnToggleStream.text = "Stop Microphone Stream"

@@ -64,4 +64,15 @@ class SecurityPrimitivesTest {
         assertNull(StreamAuth.readLineLimited(reader("a".repeat(600) + "\n"), 512))
         assertNull(StreamAuth.readLineLimited(reader(""), 512))
     }
+
+    @Test
+    fun verifyAttachAckPreservesTrailingBinaryBytes() {
+        val stream = java.io.ByteArrayInputStream("OK\nRIFF".toByteArray(Charsets.US_ASCII))
+        StreamAuth.verifyAttachAck(stream)
+        val remaining = stream.readBytes()
+        assertArrayEquals("RIFF".toByteArray(Charsets.US_ASCII), remaining)
+
+        val rejected = java.io.ByteArrayInputStream("ER\n".toByteArray(Charsets.US_ASCII))
+        assertTrue(runCatching { StreamAuth.verifyAttachAck(rejected) }.isFailure)
+    }
 }
