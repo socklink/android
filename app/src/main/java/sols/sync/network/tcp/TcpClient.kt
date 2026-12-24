@@ -1,5 +1,6 @@
 package sols.sync.network.tcp
 
+import sols.sync.AppLog
 import android.util.Log
 import java.io.Closeable
 import java.io.BufferedReader
@@ -60,11 +61,11 @@ class TcpClient : Closeable {
             Log.i(TAG, "Connected to $host:$port")
             true
         } catch (e: PinnedTls.PinMismatchException) {
-            Log.e(TAG, "Certificate mismatch for $host:$port")
+            AppLog.e(TAG, "Certificate mismatch for $host:$port")
             failure = "Desktop identity changed. Unpair this device and pair again if you trust it."
             false
         } catch (e: Exception) {
-            Log.e(TAG, "Failed to connect to $host:$port", e)
+            AppLog.e(TAG, "Failed to connect to $host:$port", e)
             false
         }
     }
@@ -87,7 +88,7 @@ class TcpClient : Closeable {
             w.flush()
             true
         } catch (e: Exception) {
-            Log.e(TAG, "Write line failed", e)
+            AppLog.e(TAG, "Write line failed", e)
             false
         }
     }
@@ -96,7 +97,7 @@ class TcpClient : Closeable {
         return try {
             reader?.readLine()
         } catch (e: Exception) {
-            Log.e(TAG, "Read line failed", e)
+            AppLog.e(TAG, "Read line failed", e)
             null
         }
     }
@@ -111,7 +112,7 @@ class TcpClient : Closeable {
             }
             true
         } catch (e: Exception) {
-            Log.e(TAG, "Send failed", e)
+            AppLog.e(TAG, "Send failed", e)
             false
         }
     }

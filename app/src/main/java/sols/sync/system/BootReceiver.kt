@@ -1,5 +1,6 @@
 package sols.sync.system
 
+import sols.sync.AppLog
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -21,7 +22,7 @@ class BootReceiver : BroadcastReceiver() {
         } catch (e: Exception) {
             // Starting a foreground service from the background can be refused; the next
             // time the app is opened the service starts normally.
-            Log.w("BootReceiver", "Could not start the sync service", e)
+            AppLog.w("BootReceiver", "Could not start the sync service", e)
         }
     }
 }

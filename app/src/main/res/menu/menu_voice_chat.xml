@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<menu xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto">
+    <item
+        android:id="@+id/action_model"
+        android:icon="@drawable/ic_sparkle"
+        android:title="Select a model"
+        app:iconTint="?attr/colorOnSurface"
+        app:showAsAction="always" />
+    <item
+        android:id="@+id/action_new_chat"
+        android:icon="@drawable/ic_new_chat"
+        android:title="New chat"
+        app:iconTint="?attr/colorOnSurface"
+        app:showAsAction="always" />
+</menu>

@@ -1,5 +1,6 @@
 package sols.sync.network.discovery
 
+import sols.sync.AppLog
 import android.util.Log
 import sols.sync.network.NetworkConfig
 import sols.sync.network.model.BroadcastMessage
@@ -61,14 +62,15 @@ class DiscoveryScanner(
 
     private fun listen() {
         val me = Thread.currentThread()
+        val listenPort = port // not `port` inside apply{}: that would be DatagramSocket.getPort() (-1)
         val sock = try {
             DatagramSocket(null).apply {
                 reuseAddress = true
                 broadcast = true
-                bind(InetSocketAddress(port))
+                bind(InetSocketAddress(listenPort))
             }
         } catch (e: Exception) {
-            Log.e(TAG, "Could not listen on UDP $port", e)
+            AppLog.e(TAG, "Could not listen on UDP $listenPort", e)
             finish(me)
             return
         }
@@ -91,12 +93,12 @@ class DiscoveryScanner(
                 if (msg != null) {
                     listener.onDeviceFound(msg)
                 } else {
-                    Log.w(TAG, "Ignoring malformed broadcast")
+                    AppLog.w(TAG, "Ignoring malformed broadcast")
                 }
             }
         } catch (e: Exception) {
             // Closing the socket (stop) lands here too; only an unexpected failure is worth a log.
-            if (synchronized(lock) { worker === me }) Log.e(TAG, "Discovery scanner error", e)
+            if (synchronized(lock) { worker === me }) AppLog.e(TAG, "Discovery scanner error", e)
         } finally {
             sock.close()
             finish(me)

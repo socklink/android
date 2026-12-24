@@ -37,10 +37,13 @@ class SyncApp : Application() {
         // Apply Material You wallpaper-based dynamic color on Android 12+
         DynamicColors.applyToActivitiesIfAvailable(this)
 
-        // Basic UncaughtExceptionHandler to log crashes
+        AppLog.init(this)
+        CrashReport.notifyIfPending(this)
+
+        // Save crashes so the user can be asked to email them
         val oldHandler = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
-            android.util.Log.e("SyncApp", "FATAL EXCEPTION in thread ${thread.name}", throwable)
+            AppLog.crash(thread, throwable)
             oldHandler?.uncaughtException(thread, throwable)
         }
     }

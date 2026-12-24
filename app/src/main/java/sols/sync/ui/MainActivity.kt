@@ -129,6 +129,7 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         checkBatteryOptimization()
+        sols.sync.CrashReport.askIfPending(this)
     }
 
     override fun onStop() {

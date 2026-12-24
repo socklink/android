@@ -1,5 +1,6 @@
 package sols.sync.network
 
+import sols.sync.AppLog
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.system.Os
@@ -43,7 +44,7 @@ object SocketTuning {
             socket.keepAlive = true
             socket.tcpNoDelay = true
         } catch (e: Exception) {
-            Log.w(TAG, "Could not enable keepalive", e)
+            AppLog.w(TAG, "Could not enable keepalive", e)
             return
         }
         // Before Android 10 fromSocket() wraps the socket's own descriptor instead of
@@ -60,7 +61,7 @@ object SocketTuning {
                 Os.setsockoptInt(fd, OsConstants.IPPROTO_TCP, TCP_USER_TIMEOUT, DEAD_PEER_BUDGET_S * 1000)
             }
         } catch (e: Exception) {
-            Log.w(TAG, "Could not tune keepalive", e)
+            AppLog.w(TAG, "Could not tune keepalive", e)
         }
     }
 }

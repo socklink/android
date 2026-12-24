@@ -1,5 +1,6 @@
 package sols.sync.network
 
+import sols.sync.AppLog
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
@@ -76,7 +77,7 @@ class NetworkMonitor(
             connectivity.registerNetworkCallback(request, cb)
             callback = cb
         } catch (e: Exception) {
-            Log.e(TAG, "Could not watch network changes", e)
+            AppLog.e(TAG, "Could not watch network changes", e)
         }
     }
 

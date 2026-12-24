@@ -181,6 +181,20 @@ class DeviceDetailActivity : AppCompatActivity() {
             }
         }
 
+        // Voice Control
+        findViewById<android.view.View>(R.id.btn_quick_action_voice).setOnClickListener {
+            val app = applicationContext as SyncApp
+            val state = app.deviceStates[deviceId] ?: "Disconnected"
+            val info = app.terminalInfos[deviceId]
+            if (state != "Connected") {
+                android.widget.Toast.makeText(this, "Device is not connected", android.widget.Toast.LENGTH_SHORT).show()
+            } else if (info?.enabled != true) {
+                android.widget.Toast.makeText(this, "Enable terminal access on the desktop to use voice control", android.widget.Toast.LENGTH_SHORT).show()
+            } else {
+                VoiceSetupActivity.open(this, deviceId)
+            }
+        }
+
         // Send File
         findViewById<android.view.View>(R.id.btn_quick_action_send_file).setOnClickListener {
             val deviceStates = (applicationContext as SyncApp).deviceStates

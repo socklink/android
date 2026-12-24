@@ -1,5 +1,6 @@
 package sols.sync.system
 
+import sols.sync.AppLog
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.ImageFormat
@@ -80,7 +81,7 @@ class CameraStreamServer(
         } else {
             val target = tlsTarget
             if (target == null) {
-                Log.e(TAG, "Missing pinned TLS target for Wi-Fi camera stream")
+                AppLog.e(TAG, "Missing pinned TLS target for Wi-Fi camera stream")
                 isRunning = false
                 onStopped()
                 return
@@ -106,7 +107,7 @@ class CameraStreamServer(
                         break
                     } catch (e: Exception) {
                         attempts++
-                        Log.w(TAG, "TLS camera stream attach attempt $attempts failed: ${e.message}")
+                        AppLog.w(TAG, "TLS camera stream attach attempt $attempts failed: ${e.message}")
                         if (isRunning && attempts < 3) {
                             try { Thread.sleep(1000) } catch (_: InterruptedException) { break }
                         } else if (isRunning) {
@@ -172,7 +173,7 @@ class CameraStreamServer(
                             broadcastFrame(bytes)
                         }
                     } catch (e: Exception) {
-                        Log.e(TAG, "Error processing camera image", e)
+                        AppLog.e(TAG, "Error processing camera image", e)
                     } finally {
                         image.close()
                     }
@@ -197,7 +198,7 @@ class CameraStreamServer(
             }, Handler(Looper.getMainLooper()))
 
         } catch (e: Exception) {
-            Log.e(TAG, "Failed to start camera", e)
+            AppLog.e(TAG, "Failed to start camera", e)
         }
     }
 
@@ -307,16 +308,16 @@ class CameraStreamServer(
                     try {
                         session.setRepeatingRequest(builder.build(), null, cameraHandler)
                     } catch (e: Exception) {
-                        Log.e(TAG, "Failed to set repeating request", e)
+                        AppLog.e(TAG, "Failed to set repeating request", e)
                     }
                 }
 
                 override fun onConfigureFailed(session: CameraCaptureSession) {
-                    Log.e(TAG, "Configure failed")
+                    AppLog.e(TAG, "Configure failed")
                 }
             }, Handler(Looper.getMainLooper()))
         } catch (e: Exception) {
-            Log.e(TAG, "Failed to create capture session", e)
+            AppLog.e(TAG, "Failed to create capture session", e)
         }
     }
 
@@ -327,7 +328,7 @@ class CameraStreamServer(
                 socket.sendBufferSize = 524288
                 socket.soTimeout = 5000
                 if (!isAllowedPeer(socket.inetAddress)) {
-                    Log.w(TAG, "Rejected connection from unexpected address")
+                    AppLog.w(TAG, "Rejected connection from unexpected address")
                     socket.close()
                     return@Thread
                 }
@@ -340,7 +341,7 @@ class CameraStreamServer(
                     clients.add(client)
                     Log.i(TAG, "Client connected: ${socket.remoteSocketAddress}. Active clients: ${clients.size}")
                 } else {
-                    Log.w(TAG, "Rejected unauthenticated stream request")
+                    AppLog.w(TAG, "Rejected unauthenticated stream request")
                     try { socket.getOutputStream().write("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray()) } catch (_: Exception) {}
                     socket.close()
                 }
@@ -359,7 +360,7 @@ class CameraStreamServer(
             // Watchdog check: only disconnect if client write has been blocked for > 15 seconds
             val writeStart = client.lastWriteStart
             if (writeStart > 0 && (now - writeStart > 15000)) {
-                Log.w(TAG, "Client write timed out (>15s), disconnecting: ${client.socket.remoteSocketAddress}")
+                AppLog.w(TAG, "Client write timed out (>15s), disconnecting: ${client.socket.remoteSocketAddress}")
                 client.stop()
                 iterator.remove()
                 continue
