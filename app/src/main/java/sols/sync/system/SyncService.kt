@@ -1,5 +1,6 @@
 package sols.sync.system
 
+import sols.sync.AppLog
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -29,6 +30,7 @@ import sols.sync.ui.MainActivity
 import sols.sync.ui.ReceivedFilesActivity
 
 import android.content.ClipboardManager
+import android.widget.Toast
 import android.content.ClipData
 import android.os.Handler
 import android.os.Looper
@@ -233,7 +235,12 @@ class SyncService : Service() {
                 val text = intent.getStringExtra(EXTRA_CLIPBOARD_TEXT)
                 if (text != null) {
                     lastReceivedClipboard = text
-                    connector.sendClipboard(text)
+                    connector.sendClipboard(text) { sent ->
+                        val message = if (sent) "Clipboard sent to desktop" else "Not sent: no desktop connected"
+                        Handler(Looper.getMainLooper()).post {
+                            Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+                        }
+                    }
                 }
                 return START_STICKY
             }
@@ -392,7 +399,7 @@ class SyncService : Service() {
                     screenshotObserver!!
                 )
             } catch (e: Exception) {
-                android.util.Log.e("SyncService", "Failed to register screenshot observer", e)
+                AppLog.e("SyncService", "Failed to register screenshot observer", e)
             }
         }
     }
@@ -464,7 +471,7 @@ class SyncService : Service() {
         try {
             server?.stop()
         } catch (e: Exception) {
-            android.util.Log.e("SyncService", "Error stopping camera server", e)
+            AppLog.e("SyncService", "Error stopping camera server", e)
         }
 
         connector.sendCameraStreamStopped()
@@ -531,7 +538,7 @@ class SyncService : Service() {
         try {
             server?.stop()
         } catch (e: Exception) {
-            android.util.Log.e("SyncService", "Error stopping mic server", e)
+            AppLog.e("SyncService", "Error stopping mic server", e)
         }
 
         connector.sendMicStreamStopped()
@@ -595,7 +602,7 @@ class SyncService : Service() {
                 while (bytesRead < 44 && isAudioStreaming) {
                     val read = inputStream.read(header, bytesRead, 44 - bytesRead)
                     if (read == -1) {
-                        android.util.Log.e("SyncService", "End of stream reached while reading WAV header")
+                        AppLog.e("SyncService", "End of stream reached while reading WAV header")
                         notifyAudioStreamFailure(deviceId, "Audio stream ended unexpectedly by desktop.")
                         return@Thread
                     }
@@ -677,7 +684,7 @@ class SyncService : Service() {
                     if (isAudioStreaming && track.playState == android.media.AudioTrack.PLAYSTATE_PLAYING) {
                         val written = track.write(buffer, 0, read)
                         if (written < 0) {
-                            android.util.Log.w("SyncService", "AudioTrack write returned error code $written")
+                            AppLog.w("SyncService", "AudioTrack write returned error code $written")
                             break
                         }
                     }
@@ -687,7 +694,7 @@ class SyncService : Service() {
 
             } catch (e: Exception) {
                 if (isAudioStreaming) {
-                    android.util.Log.e("SyncService", "Audio stream encountered an error", e)
+                    AppLog.e("SyncService", "Audio stream encountered an error", e)
                     notifyAudioStreamFailure(deviceId, "Audio stream connection error: ${e.localizedMessage ?: "Connection failed"}")
                 }
             } finally {
@@ -824,7 +831,7 @@ class SyncService : Service() {
                     if (streamToken != null) {
                         startAudioStream(event.device.ip, event.port, event.device.deviceId, streamToken)
                     } else {
-                        android.util.Log.w("SyncService", "Audio stream info without token; ignoring")
+                        AppLog.w("SyncService", "Audio stream info without token; ignoring")
                     }
                 } else {
                     stopAudioStream()
@@ -992,13 +999,13 @@ class SyncService : Service() {
                     }
                 }
             } catch (e: Exception) {
-                android.util.Log.e("SyncService", "Failed to startForeground with type $type", e)
+                AppLog.e("SyncService", "Failed to startForeground with type $type", e)
                 // Final fallback - try starting with just CONNECTED_DEVICE if 14+, or no type if older
                 if (Build.VERSION.SDK_INT >= 34) {
                     try {
                         startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
                     } catch (e2: Exception) {
-                        android.util.Log.e("SyncService", "Critical failure starting foreground service", e2)
+                        AppLog.e("SyncService", "Critical failure starting foreground service", e2)
                     }
                 } else {
                     startForeground(NOTIFICATION_ID, notification)
@@ -1273,7 +1280,7 @@ class SyncService : Service() {
     private fun sendFileToDeviceSynchronous(deviceId: String, uri: android.net.Uri) {
         val filename = getFileName(uri) ?: "file"
         if (!sols.sync.ui.ShareActivity.isFdOutsidePrivateAppDirs(this, uri)) {
-            android.util.Log.w("SyncService", "Blocked attempt to send file outside permitted storage")
+            AppLog.w("SyncService", "Blocked attempt to send file outside permitted storage")
             Handler(Looper.getMainLooper()).post {
                 android.widget.Toast.makeText(this, "Blocked invalid file URI", android.widget.Toast.LENGTH_SHORT).show()
             }
@@ -1309,7 +1316,7 @@ class SyncService : Service() {
                 }
             }
         } catch (e: Exception) {
-            android.util.Log.e("SyncService", "Failed to send file", e)
+            AppLog.e("SyncService", "Failed to send file", e)
             Handler(Looper.getMainLooper()).post {
                 if (cancelUpload || e is InterruptedException || e.cause is InterruptedException) {
                     android.widget.Toast.makeText(this, "Cancelled: $filename", android.widget.Toast.LENGTH_SHORT).show()

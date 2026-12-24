@@ -16,4 +16,7 @@
     <string name="battery_opt_warning_title">Battery Optimization Active</string>
     <string name="battery_opt_warning_message">Battery optimization may cause frequent disconnects. Disable it to keep SockLink reliably connected in the background.</string>
     <string name="battery_opt_disable_btn">Disable Battery Optimization</string>
+    <string name="agent_hint">Ask your computer to…</string>
+    <!-- Where crash reports are addressed; empty lets the user type it. -->
+    <string name="crash_report_email" translatable="false"></string>
 </resources>

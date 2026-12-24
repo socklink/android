@@ -24,9 +24,8 @@ class SendClipboardActivity : Activity() {
                     putExtra(SyncService.EXTRA_CLIPBOARD_TEXT, text)
                 }
                 startService(intent)
-                Toast.makeText(this, "Clipboard sent to desktop", Toast.LENGTH_SHORT).show()
             } else {
-                Toast.makeText(this, "Clipboard is empty", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "No text on the clipboard", Toast.LENGTH_SHORT).show()
             }
             finish()
             overridePendingTransition(0, 0)

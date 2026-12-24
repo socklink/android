@@ -3,4 +3,7 @@
     <external-path
         name="downloads"
         path="Download/" />
+    <files-path
+        name="logs"
+        path="logs/" />
 </paths>

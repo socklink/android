@@ -1,5 +1,6 @@
 package sols.sync.system
 
+import sols.sync.AppLog
 import android.annotation.SuppressLint
 import android.media.AudioFormat
 import android.media.AudioRecord
@@ -68,12 +69,12 @@ class MicStreamServer(
                     bufferSize
                 )
             } catch (e: Exception) {
-                Log.e(TAG, "Failed to initialize AudioRecord: ${e.message}")
+                AppLog.e(TAG, "Failed to initialize AudioRecord: ${e.message}")
             }
         }
 
         if (record == null || record.state != AudioRecord.STATE_INITIALIZED) {
-            Log.e(TAG, "AudioRecord not initialized properly")
+            AppLog.e(TAG, "AudioRecord not initialized properly")
             isRunning = false
             onStopped()
             return
@@ -95,7 +96,7 @@ class MicStreamServer(
                     }
                 }
             } catch (e: Exception) {
-                Log.w(TAG, "Failed to enable audio FX: ${e.message}")
+                AppLog.w(TAG, "Failed to enable audio FX: ${e.message}")
             }
         }
 
@@ -113,7 +114,7 @@ class MicStreamServer(
                         Thread {
                             try {
                                 if (!isAllowedPeer(socket.inetAddress)) {
-                                    Log.w(TAG, "Rejected connection from unexpected address")
+                                    AppLog.w(TAG, "Rejected connection from unexpected address")
                                     socket.close()
                                     return@Thread
                                 }
@@ -122,7 +123,7 @@ class MicStreamServer(
                                     socket.getInputStream().bufferedReader(), 128
                                 )
                                 if (presented == null || !StreamAuth.matches(presented, token)) {
-                                    Log.w(TAG, "Rejected unauthenticated mic client")
+                                    AppLog.w(TAG, "Rejected unauthenticated mic client")
                                     socket.close()
                                     return@Thread
                                 }
@@ -142,7 +143,7 @@ class MicStreamServer(
         } else {
             val target = tlsTarget
             if (target == null) {
-                Log.e(TAG, "Missing pinned TLS target for Wi-Fi microphone stream")
+                AppLog.e(TAG, "Missing pinned TLS target for Wi-Fi microphone stream")
                 isRunning = false
                 try { record.release() } catch (_: Exception) {}
                 audioRecord = null
@@ -167,7 +168,7 @@ class MicStreamServer(
                         break
                     } catch (e: Exception) {
                         attempts++
-                        Log.w(TAG, "TLS mic stream attach attempt $attempts failed: ${e.message}")
+                        AppLog.w(TAG, "TLS mic stream attach attempt $attempts failed: ${e.message}")
                         if (isRunning && attempts < 3) {
                             try { Thread.sleep(1000) } catch (_: InterruptedException) { break }
                         } else if (isRunning) {

@@ -1,51 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Ubuntu "circle of friends" mark, from Simple Icons (CC0 1.0), https://simpleicons.org.
+     The Ubuntu logo is a trademark of Canonical Ltd.; it is used here only to label a Linux desktop. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp"
     android:height="24dp"
     android:viewportWidth="24"
     android:viewportHeight="24">
-    <!-- Orange background circle -->
     <path
         android:fillColor="#E95420"
-        android:pathData="M12,2C6.48,2 2,6.48 2,12s4.48,10 10,10 10,-4.48 10,-12S17.52,2 12,2z"/>
-    
-    <!-- White Circle of Friends ring -->
-    <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M12,12m-3.8,0a3.8,3.8 0,1,0 7.6,0a3.8,3.8 0,1,0 -7.6,0" />
-    
-    <!-- Inner orange cutout -->
-    <path
-        android:fillColor="#E95420"
-        android:pathData="M12,12m-2.4,0a2.4,2.4 0,1,0 4.8,0a2.4,2.4 0,1,0 -2.4,0" />
-
-    <!-- Left head -->
-    <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M6.8,12m-1.1,0a1.1,1.1 0,1,0 2.2,0a1.1,1.1 0,1,0 -2.2,0" />
-    
-    <!-- Top-right head -->
-    <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M14.6,7.5m-1.1,0a1.1,1.1 0,1,0 2.2,0a1.1,1.1 0,1,0 -2.2,0" />
-    
-    <!-- Bottom-right head -->
-    <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M14.6,16.5m-1.1,0a1.1,1.1 0,1,0 2.2,0a1.1,1.1 0,1,0 -2.2,0" />
-
-    <!-- Left gap (horizontal) -->
-    <path
-        android:fillColor="#E95420"
-        android:pathData="M6.2,11.3h2.8v1.4H6.2z" />
-    
-    <!-- Top-right gap -->
-    <path
-        android:fillColor="#E95420"
-        android:pathData="M12.6,10.9l2.2,-1.3l0.7,1.2l-2.2,1.3z" />
-    
-    <!-- Bottom-right gap -->
-    <path
-        android:fillColor="#E95420"
-        android:pathData="M12.6,13.1l2.2,1.3l0.7,-1.2l-2.2,-1.3z" />
+        android:pathData="M17.61,0.455a3.41,3.41 0,0 0,-3.41 3.41,3.41 3.41,0 0,0 3.41,3.41 3.41,3.41 0,0 0,3.41 -3.41,3.41 3.41,0 0,0 -3.41,-3.41zM12.92,0.8C8.923,0.777 5.137,2.941 3.148,6.451a4.5,4.5 0,0 1,0.26 -0.007,4.92 4.92,0 0,1 2.585,0.737A8.316,8.316 0,0 1,12.688 3.6,4.944 4.944,0 0,1 13.723,0.834,11.008 11.008,0 0,0 12.92,0.8zM22.146,5.794a4.915,4.915 0,0 1,-1.918 2.246,8.36 8.36,0 0,1 -0.273,8.303 4.89,4.89 0,0 1,1.632 2.54,11.156 11.156,0 0,0 0.559,-13.089zM3.41,7.932A3.41,3.41 0,0 0,0 11.342a3.41,3.41 0,0 0,3.41 3.409,3.41 3.41,0 0,0 3.41,-3.41 3.41,3.41 0,0 0,-3.41 -3.41zM5.437,15.798a4.908,4.908 0,0 1,-2.915 0.358,11.1 11.1,0 0,0 7.991,6.698 11.234,11.234 0,0 0,2.422 0.249,4.879 4.879,0 0,1 -0.999,-2.85 8.484,8.484 0,0 1,-0.836 -0.136,8.304 8.304,0 0,1 -5.663,-4.32zM16.842,16.726a3.41,3.41 0,0 0,-3.41 3.41,3.41 3.41,0 0,0 3.41,3.41 3.41,3.41 0,0 0,3.41 -3.41,3.41 3.41,0 0,0 -3.41,-3.41z"/>
 </vector>

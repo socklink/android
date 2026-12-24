@@ -2,6 +2,10 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
+    <!-- ML Kit GenAI needs API 26; voice control checks availability at runtime. -->
+    <uses-sdk tools:overrideLibrary="com.google.mlkit.genai.prompt,com.google.mlkit.genai.common" />
+
+
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
@@ -83,6 +87,15 @@
             android:exported="false"
             android:parentActivityName=".ui.DeviceDetailActivity"
             android:windowSoftInputMode="adjustResize" />
+
+        <activity
+            android:name=".ui.VoiceSetupActivity"
+            android:exported="false"
+            android:parentActivityName=".ui.DeviceDetailActivity" />
+        <activity
+            android:name=".ui.VoiceControlActivity"
+            android:exported="false"
+            android:parentActivityName=".ui.DeviceDetailActivity" />
 
         <provider
             android:name="androidx.core.content.FileProvider"

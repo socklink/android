@@ -187,7 +187,8 @@ class TerminalActivity : AppCompatActivity() {
                 val authJson = JSONObject()
                     .put("type", "auth")
                     .put("token", password)
-                    .put("device_id", deviceId)
+                    // The desktop keys its grant by *this phone's* id, which it sends as `username`.
+                    .put("device_id", info.username)
                     .toString() + "\n"
                 outStream.write(authJson.toByteArray(Charsets.UTF_8))
                 outStream.flush()

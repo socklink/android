@@ -1,5 +1,6 @@
 package sols.sync.system
 
+import sols.sync.AppLog
 import android.content.Context
 import android.database.ContentObserver
 import android.net.Uri
@@ -73,7 +74,7 @@ class ScreenshotObserver(
                 }
             }
         } catch (e: Exception) {
-            Log.e("ScreenshotObserver", "Error querying screenshot", e)
+            AppLog.e("ScreenshotObserver", "Error querying screenshot", e)
         }
     }
 
@@ -96,7 +97,7 @@ class ScreenshotObserver(
                     }
                 }
             } catch (e: Exception) {
-                Log.e("ScreenshotObserver", "Error reading screenshot image bytes", e)
+                AppLog.e("ScreenshotObserver", "Error reading screenshot image bytes", e)
             }
         }.start()
     }

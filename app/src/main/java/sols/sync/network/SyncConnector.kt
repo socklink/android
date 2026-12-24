@@ -1,5 +1,6 @@
 package sols.sync.network
 
+import sols.sync.AppLog
 import android.content.Context
 import android.util.Log
 import sols.sync.network.discovery.DiscoveryScanner
@@ -97,7 +98,7 @@ class SyncConnector(
 
     private val scanner = DiscoveryScanner(NetworkConfig.DISCOVERY_PORT) { device ->
         if (device.deviceId.isBlank()) {
-            Log.w(TAG, "Ignoring desktop broadcast without deviceId: $device")
+            AppLog.w(TAG, "Ignoring desktop broadcast without deviceId: $device")
             return@DiscoveryScanner
         }
         val paired = trustedPeers.get(device.deviceId) != null
@@ -284,12 +285,12 @@ class SyncConnector(
         updateScanner()
     }
 
-    fun sendClipboard(text: String) {
+    /** [onResult] gets true if the text was written to at least one connected desktop. */
+    fun sendClipboard(text: String, onResult: ((Boolean) -> Unit)? = null) {
         val payload = ClientMessage.ClipboardUpdate(text).toJson()
-        activeConnections.values.forEach { tcp ->
-            ioScope.launch {
-                tcp.writeLine(payload)
-            }
+        ioScope.launch {
+            val written = activeConnections.values.map { it.writeLine(payload) }
+            onResult?.invoke(written.any { it })
         }
     }
 
@@ -418,7 +419,7 @@ class SyncConnector(
             val sha256 = digest.digest().joinToString("") { "%02x".format(it) }
             tcp.writeLine(ClientMessage.FileEnd(transferId, sha256).toJson())
         } catch (e: Exception) {
-            Log.e(TAG, "File upload failed", e)
+            AppLog.e(TAG, "File upload failed", e)
             tcp.writeLine(ClientMessage.FileAbort(transferId).toJson())
             false
         } finally {
@@ -494,7 +495,7 @@ class SyncConnector(
                                     listener(Event.FileTransferProgress(device, current.file.name, current.received, current.total))
                                 }
                             } catch (e: Exception) {
-                                Log.e(TAG, "Receiving file failed", e)
+                                AppLog.e(TAG, "Receiving file failed", e)
                                 current.discard()
                                 incoming = null
                                 tcp.writeLine(ClientMessage.FileAbort(current.id).toJson())
@@ -516,10 +517,10 @@ class SyncConnector(
                                     success = true
                                     sols.sync.ui.ReceivedFilesActivity.addReceivedFile(appContext, current.file.absolutePath)
                                 } else {
-                                    Log.w(TAG, "Received file failed verification (${current.received}/${current.total} bytes)")
+                                    AppLog.w(TAG, "Received file failed verification (${current.received}/${current.total} bytes)")
                                 }
                             } catch (e: Exception) {
-                                Log.e(TAG, "Finishing received file failed", e)
+                                AppLog.e(TAG, "Finishing received file failed", e)
                             }
                             if (!success) {
                                 current.discard()
@@ -594,7 +595,7 @@ class SyncConnector(
                 }
             }
         } catch (e: Exception) {
-            Log.e(TAG, "Connection monitor error for ${device.deviceId}", e)
+            AppLog.e(TAG, "Connection monitor error for ${device.deviceId}", e)
         } finally {
             tcp.close()
             // Only clean up if this connection is still the current one; a newer
@@ -650,7 +651,7 @@ class SyncConnector(
             listener(Event.FileTransferStarted(device, file.name, msg.totalBytes))
             incoming
         } catch (e: Exception) {
-            Log.e(TAG, "Could not create ${file.name}", e)
+            AppLog.e(TAG, "Could not create ${file.name}", e)
             tcp.writeLine(ClientMessage.FileAbort(msg.transferId).toJson())
             null
         }
