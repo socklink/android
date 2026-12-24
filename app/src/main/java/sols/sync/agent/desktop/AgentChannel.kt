@@ -117,19 +117,24 @@ class AgentChannel(input: InputStream, private val output: OutputStream, private
     }
 
     /**
-     * Asks the user, for as long as it takes. Returns the result if the computer ends the call first,
-     * for example because the question expired there.
+     * Asks the user, for as long as it takes. Returns the result if the computer ends the call first;
+     * any other message leaves the question open.
      */
     private suspend fun approval(id: Long, request: JsonObject, inbox: Channel<JsonObject>, approver: Approver): JsonObject? {
         val answer = coroutineScope {
             val asking = async { approver.approve(request["title"].string(), request["detail"].string()) }
-            select<Any> {
-                asking.onAwait { it }
-                inbox.onReceiveCatching { got ->
-                    asking.cancel()
-                    got.getOrNull() ?: throw DesktopProblem(LOST)
+            var decided: Any? = null
+            while (decided == null) {
+                decided = select<Any?> {
+                    asking.onAwait { it }
+                    inbox.onReceiveCatching { got ->
+                        val message = got.getOrNull() ?: throw DesktopProblem(LOST)
+                        message.takeIf { it["type"].string() == "result" }
+                    }
                 }
             }
+            asking.cancel()
+            decided
         }
         if (answer is JsonObject) return answer
         withContext(Dispatchers.IO) {

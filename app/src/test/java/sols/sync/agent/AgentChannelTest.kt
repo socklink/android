@@ -95,6 +95,23 @@ class AgentChannelTest {
     }
 
     @Test
+    fun progressLeavesTheQuestionOpen() = runBlocking {
+        val channel = connect { m ->
+            if (m["type"]!!.jsonPrimitive.content == "call") {
+                say("""{"type":"needs_approval","id":${m.id()},"approval":"n","title":"","detail":""}""")
+                say("""{"type":"progress","id":${m.id()},"text":"Still working"}""")
+            } else {
+                say("""{"type":"result","id":${m.id()},"ok":true,"text":"Done"}""")
+            }
+        }
+        val reply = withTimeout(3000) { channel.call("x", none) { _, _ -> delay(300); true } }
+        assertEquals("Done", reply.text)
+        repeat(2) { next() }
+        assertTrue(next()["allow"]!!.jsonPrimitive.boolean)
+        channel.close()
+    }
+
+    @Test
     fun stoppingTellsTheComputer() = runBlocking {
         val channel = connect()
         next()
