@@ -28,9 +28,10 @@ class LiveSession(
     private val input: SpeechInput,
     private val output: SpeechOutput,
     private val notify: (show: Boolean) -> Unit,
+    pausable: Boolean = true,
     assistant: (Approver, (AgentEvent) -> Unit, gate: suspend () -> Unit) -> Assistant,
 ) {
-    private val _state = MutableStateFlow(LiveState())
+    private val _state = MutableStateFlow(LiveState(pausable = pausable))
     val state: StateFlow<LiveState> = _state
 
     private val held = MutableStateFlow(false)

@@ -173,4 +173,20 @@ class LiveReducerTest {
         on(LiveEvent.Opened, LiveEvent.CannotListen("Allow the microphone"))
         assertEquals(Phase.PROBLEM, state.phase); assertEquals("Allow the microphone", state.headline)
     }
+
+    @Test
+    fun aTaskOnTheComputerGoesOnWhileTheUserIsAway() {
+        state = LiveState(pausable = false)
+        working()
+        on(LiveEvent.MicTapped)
+        assertEquals(Phase.ACTING, state.phase); assertTrue("it can't be held", effects.isEmpty())
+        on(LiveEvent.Left)
+        assertFalse(state.held); assertEquals(listOf(Hush, StopListening, ShowNotification), effects)
+        on(LiveEvent.ApprovalAsked(state.run, Approval("Run a command", "rm a")))
+        assertEquals(listOf(ShowNotification), effects)
+        on(LiveEvent.Returned)
+        assertTrue("asked again, aloud", effects.any { it is Say })
+        on(LiveEvent.Decided(true), LiveEvent.Left, LiveEvent.Finished(state.run, Outcome.Done("Done.")))
+        assertEquals(Phase.PAUSED, state.phase); assertTrue(ShowNotification in effects)
+    }
 }

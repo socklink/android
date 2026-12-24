@@ -20,6 +20,9 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import sols.sync.R
 import sols.sync.SyncApp
+import sols.sync.agent.AssistantChoice
+import sols.sync.agent.antigravity.Antigravity
+import sols.sync.agent.antigravity.AntigravityAssistant
 import sols.sync.agent.brain.NanoBrain
 import sols.sync.agent.core.Supervisor
 import sols.sync.agent.desktop.DesktopLink
@@ -44,11 +47,15 @@ class LiveViewModel(app: Application) : AndroidViewModel(app) {
     lateinit var deviceId: String
         private set
     private var desktop: DesktopTools? = null
+    private var antigravity: Antigravity? = null
+
+    /** Whether requests go to Antigravity on the computer instead of Gemini Nano. */
+    val usesAntigravity = AssistantChoice.get(app) == AssistantChoice.ANTIGRAVITY
 
     /** The computer's name, for the title. */
     val computer get() = getApplication<SyncApp>().discoveredCache[deviceId]?.name.orEmpty().ifBlank { "Computer" }
 
-    private val _model = MutableStateFlow(nano.selected.title)
+    private val _model = MutableStateFlow(if (usesAntigravity) "Antigravity" else nano.selected.title)
 
     /** The model in use, or how far a download is. */
     val model: StateFlow<String> = _model
@@ -57,7 +64,15 @@ class LiveViewModel(app: Application) : AndroidViewModel(app) {
     fun start(deviceId: String) {
         if (::session.isInitialized) return
         this.deviceId = deviceId
-        val tools = DesktopTools(DesktopLink(getApplication(), deviceId), ScreenReader(), ScreenPointer(nano))
+        val link = DesktopLink(getApplication(), deviceId)
+        if (usesAntigravity) {
+            val computer = Antigravity(link::open).also { antigravity = it }
+            session = LiveSession(viewModelScope, input, output, ::notify, pausable = false) { approver, emit, _ ->
+                AntigravityAssistant(computer, approver, emit)
+            }
+            return
+        }
+        val tools = DesktopTools(link, ScreenReader(), ScreenPointer(nano))
         desktop = tools
         session = LiveSession(viewModelScope, input, output, ::notify) { approver, emit, gate ->
             Supervisor(NanoBrain(nano), tools, approver, emit, gate).let { s -> Assistant { s.handle(it) } }
@@ -68,6 +83,7 @@ class LiveViewModel(app: Application) : AndroidViewModel(app) {
 
     /** False when the model has to be set up again, as after AICore was reset. */
     suspend fun modelReady(): Boolean {
+        if (usesAntigravity) return true
         if (nano.availability() !is GeminiNano.Availability.Ready) return false
         if (download?.isActive != true) _model.value = nano.selected.title
         viewModelScope.launch { nano.warmup() }
@@ -125,6 +141,7 @@ class LiveViewModel(app: Application) : AndroidViewModel(app) {
         val state = session.state.value
         val (title, text) = when {
             state.approval != null -> "Your OK is needed" to state.approval.title
+            state.working && !state.pausable -> "Working on your computer" to "You’ll hear when it’s done"
             state.working -> "Paused while you’re away" to "Open SockLink to go on"
             else -> "Finished" to state.headline
         }
@@ -143,6 +160,7 @@ class LiveViewModel(app: Application) : AndroidViewModel(app) {
         input.close()
         output.close()
         desktop?.close()
+        antigravity?.close()
         if (::session.isInitialized) notify(false)
     }
 

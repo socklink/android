@@ -46,6 +46,8 @@ data class LiveState(
     val working: Boolean = false,
     /** The task waits before its next step. */
     val held: Boolean = false,
+    /** Whether a task can wait between two steps. One that can't goes on while the user is away. */
+    val pausable: Boolean = true,
     val silences: Int = 0,
     val away: Boolean = false,
     /** Go on by itself when the user comes back. */

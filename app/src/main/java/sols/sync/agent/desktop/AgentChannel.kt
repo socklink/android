@@ -12,6 +12,7 @@ import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonObjectBuilder
@@ -41,7 +42,7 @@ class DesktopProblem(message: String) : IOException(message)
  * Works on plain streams, so it can be tested without a network.
  */
 class AgentChannel(input: InputStream, private val output: OutputStream, private val connection: Closeable) : Closeable {
-    class Hello(val os: String, val uiTree: Boolean)
+    class Hello(val os: String, val uiTree: Boolean, val tools: Set<String>)
 
     class Reply(val ok: Boolean, val text: String, val data: JsonObject) {
         val reason get() = data["reason"].string()
@@ -69,7 +70,7 @@ class AgentChannel(input: InputStream, private val output: OutputStream, private
         val greeting = runCatching { read() }.getOrNull()
         if (greeting?.get("type").string() != "hello") throw DesktopProblem(UPDATE)
         if ((greeting?.get("protocol") as? JsonPrimitive)?.intOrNull != PROTOCOL) throw DesktopProblem(UPDATE)
-        hello = Hello(greeting["os"].string(), greeting["ui_tree"].flag())
+        hello = Hello(greeting["os"].string(), greeting["ui_tree"].flag(), (greeting["tools"] as? JsonArray).orEmpty().map { it.string() }.toSet())
         isOpen = true
     }
 
@@ -88,8 +89,10 @@ class AgentChannel(input: InputStream, private val output: OutputStream, private
         }
     }
 
-    /** Cancelling the caller stops the call on the computer too. */
-    suspend fun call(tool: String, args: JsonObject, approver: Approver): Reply {
+    suspend fun call(tool: String, args: JsonObject, approver: Approver): Reply = call(tool, args, {}, approver)
+
+    /** Cancelling the caller stops the call on the computer too. [onProgress] gets what is reported meanwhile. */
+    suspend fun call(tool: String, args: JsonObject, onProgress: (JsonObject) -> Unit, approver: Approver): Reply {
         val id = ids.incrementAndGet()
         val inbox = Channel<JsonObject>(Channel.UNLIMITED)
         waiting[id] = inbox
@@ -101,7 +104,8 @@ class AgentChannel(input: InputStream, private val output: OutputStream, private
                 val received = withTimeoutOrNull(SILENCE_MS) { inbox.receiveCatching() }
                     ?: throw DesktopProblem("The computer didn't answer in time.")
                 var message: JsonObject? = received.getOrNull() ?: throw DesktopProblem(LOST)
-                if (message?.get("type").string() == "needs_approval") message = approval(id, message!!, inbox, approver)
+                if (message?.get("type").string() == "needs_approval") message = approval(id, message!!, inbox, approver, onProgress)
+                if (message?.get("type").string() == "progress") onProgress(message!!)
                 if (message?.get("type").string() == "result") {
                     answered = true
                     return Reply(message!!["ok"].flag(), message["text"].string(), message["data"] as? JsonObject ?: JsonObject(emptyMap()))
@@ -120,7 +124,7 @@ class AgentChannel(input: InputStream, private val output: OutputStream, private
      * Asks the user, for as long as it takes. Returns the result if the computer ends the call first;
      * any other message leaves the question open.
      */
-    private suspend fun approval(id: Long, request: JsonObject, inbox: Channel<JsonObject>, approver: Approver): JsonObject? {
+    private suspend fun approval(id: Long, request: JsonObject, inbox: Channel<JsonObject>, approver: Approver, onProgress: (JsonObject) -> Unit): JsonObject? {
         val answer = coroutineScope {
             val asking = async { approver.approve(request["title"].string(), request["detail"].string()) }
             var decided: Any? = null
@@ -129,6 +133,7 @@ class AgentChannel(input: InputStream, private val output: OutputStream, private
                     asking.onAwait { it }
                     inbox.onReceiveCatching { got ->
                         val message = got.getOrNull() ?: throw DesktopProblem(LOST)
+                        if (message["type"].string() == "progress") onProgress(message)
                         message.takeIf { it["type"].string() == "result" }
                     }
                 }

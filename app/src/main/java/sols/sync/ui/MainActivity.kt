@@ -100,12 +100,12 @@ class MainActivity : AppCompatActivity() {
         val toolbar = findViewById<com.google.android.material.appbar.MaterialToolbar>(R.id.toolbar)
         toolbar.inflateMenu(R.menu.menu_main)
         toolbar.setOnMenuItemClickListener { item ->
-            if (item.itemId == R.id.action_received_files) {
-                ReceivedFilesActivity.start(this)
-                true
-            } else {
-                false
+            when (item.itemId) {
+                R.id.action_received_files -> ReceivedFilesActivity.start(this)
+                R.id.action_settings -> SettingsActivity.start(this)
+                else -> return@setOnMenuItemClickListener false
             }
+            true
         }
 
         batteryOptBanner = findViewById(R.id.battery_opt_banner)

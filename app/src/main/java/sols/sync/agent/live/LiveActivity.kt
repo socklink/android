@@ -151,6 +151,9 @@ class LiveActivity : AppCompatActivity() {
         if (s.approval != null && before?.approval == null) headline.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
         settings.isVisible = s.phase == Phase.PROBLEM && refused && s.headline == AndroidSpeechInput.NO_PERMISSION
         type.isEnabled = s.canType
+        // Antigravity can't pause between steps; tapping the gel still stops it.
+        mic.isEnabled = s.pausable || !s.working || s.approval != null
+        mic.alpha = if (mic.isEnabled) 1f else .38f
 
         val on = if (s.phase == Phase.APPROVING) s.hearing else s.phase != Phase.PAUSED && s.phase != Phase.PROBLEM
         mic.contentDescription = when {

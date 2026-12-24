@@ -108,7 +108,7 @@ object LiveReducer {
     private fun mic(s: LiveState): Next = when (s.phase) {
         Phase.PAUSED, Phase.PROBLEM -> resume(s)
         Phase.APPROVING -> if (s.hearing) Next(s.copy(hearing = false, caption = TAP_TO_ANSWER), listOf(StopListening)) else orb(s)
-        Phase.THINKING, Phase.ACTING -> Next(paused(s).copy(held = true), listOf(Hold(true)))
+        Phase.THINKING, Phase.ACTING -> if (s.pausable) Next(paused(s).copy(held = true), listOf(Hold(true))) else Next(s)
         Phase.LISTENING, Phase.SPEAKING -> Next(paused(s), listOf(Hush, StopListening))
     }
 
@@ -118,12 +118,13 @@ object LiveReducer {
 
     private fun paused(s: LiveState) = s.copy(phase = Phase.PAUSED, headline = "Paused", hearing = false)
 
-    /** The model may not run in the background, and nothing should happen on the computer unseen. */
+    /** Gemini Nano may not run in the background; what runs on the computer goes on and still asks. */
     private fun leave(s: LiveState): Next {
         val gone = s.copy(away = true, hearing = false)
         val quiet = listOf(Hush, StopListening)
         return when {
             s.approval != null -> Next(gone, quiet + ShowNotification)
+            s.working && !s.pausable -> Next(gone, quiet + ShowNotification)
             s.working && !s.held -> Next(paused(gone).copy(held = true, returns = true), quiet + Hold(true) + ShowNotification)
             s.phase == Phase.LISTENING || s.phase == Phase.SPEAKING -> Next(paused(gone).copy(returns = true), quiet)
             else -> Next(gone, quiet)

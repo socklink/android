@@ -24,6 +24,7 @@ import com.google.android.material.progressindicator.LinearProgressIndicator
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import sols.sync.R
+import sols.sync.agent.AssistantChoice
 import sols.sync.agent.brain.GeminiNano
 import sols.sync.agent.brain.GeminiNano.Availability
 
@@ -38,9 +39,10 @@ class LiveSetupActivity : AppCompatActivity() {
         const val PREFS = "voice_prefs"
         const val KEY_READY = "setup_done"
 
-        /** Opens setup the first time, Live mode afterwards. */
+        /** Opens setup the first time, Live mode afterwards. Antigravity needs no model on the phone. */
         fun open(context: Context, deviceId: String) {
-            val done = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_READY, false)
+            val done = AssistantChoice.get(context) == AssistantChoice.ANTIGRAVITY ||
+                context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_READY, false)
             context.startActivity(if (done) LiveActivity.intent(context, deviceId) else setup(context, deviceId))
         }
 

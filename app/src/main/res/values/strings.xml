@@ -27,4 +27,14 @@
     <string name="live_settings">Open app settings</string>
     <string name="live_hint">What should I do?</string>
     <string name="live_send">Send</string>
+    <string name="settings">Settings</string>
+    <string name="settings_sockai">SockAI</string>
+    <string name="settings_sockai_about">Choose what carries out your requests.</string>
+    <string name="settings_nano">Gemini Nano</string>
+    <string name="settings_nano_about">Runs on this phone. Works in the windows on your computer’s screen.</string>
+    <string name="settings_antigravity">Antigravity</string>
+    <string name="settings_antigravity_about">Runs on your computer through the Antigravity CLI. Handles longer tasks with files and commands. Requests go to Google with your account.</string>
+    <string name="settings_computers">Antigravity on your computers</string>
+    <string name="settings_no_computers">Pair a computer first.</string>
+    <string name="settings_antigravity_ready">Ready</string>
 </resources>

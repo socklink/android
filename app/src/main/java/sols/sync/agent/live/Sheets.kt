@@ -67,6 +67,8 @@ class StepsSheet : LiveSheet(R.layout.sheet_steps) {
         }
         val model = view.findViewById<MaterialButton>(R.id.btn_model)
         model.setOnClickListener { pickModel() }
+        // Antigravity's model is chosen on the computer.
+        model.isEnabled = !live.usesAntigravity
         viewLifecycleOwner.lifecycleScope.launch { live.model.collect { model.text = it } }
     }
 
