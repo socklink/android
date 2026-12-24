@@ -15,7 +15,7 @@ import android.view.LayoutInflater
 import android.view.View
 import android.widget.LinearLayout
 import android.widget.TextView
-import androidx.annotation.RequiresApi
+import androidx.test.filters.SdkSuppress
 import androidx.core.content.ContextCompat
 import androidx.core.view.isVisible
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -34,7 +34,7 @@ import sols.sync.system.TrustedPeersStore
 import java.io.File
 
 /** The settings screen on a display nobody sees, and what a paired computer says about Antigravity. */
-@RequiresApi(33)
+@SdkSuppress(minSdkVersion = 33)
 @RunWith(AndroidJUnit4::class)
 class SettingsPictures {
     private val tool = InstrumentationRegistry.getInstrumentation()

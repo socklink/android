@@ -19,7 +19,7 @@ import android.view.FrameMetrics
 import android.view.LayoutInflater
 import android.view.View
 import android.widget.TextView
-import androidx.annotation.RequiresApi
+import androidx.test.filters.SdkSuppress
 import androidx.core.view.isVisible
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -39,7 +39,7 @@ import java.io.File
  * Draws every state of the Live screen into files with the phone's graphics chip. Nothing appears
  * on the display, so the phone stays usable. LiveScreenPictures shows the real screen instead.
  */
-@RequiresApi(33)
+@SdkSuppress(minSdkVersion = 33)
 @RunWith(AndroidJUnit4::class)
 class GelPictures {
     private val tool = InstrumentationRegistry.getInstrumentation()
