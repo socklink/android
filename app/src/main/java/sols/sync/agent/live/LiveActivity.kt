@@ -37,7 +37,6 @@ import sols.sync.agent.session.LiveEvent
 import sols.sync.agent.session.LiveState
 import sols.sync.agent.session.Phase
 import sols.sync.agent.speech.AndroidSpeechInput
-import sols.sync.ui.VoiceSetupActivity
 
 /** Hands-free control of the computer, full screen: it listens, acts, answers and listens again. */
 class LiveActivity : AppCompatActivity() {
@@ -100,7 +99,7 @@ class LiveActivity : AppCompatActivity() {
         }
         if (savedInstanceState == null) lifecycleScope.launch {
             if (!live.modelReady()) {
-                VoiceSetupActivity.again(this@LiveActivity, live.deviceId)
+                LiveSetupActivity.again(this@LiveActivity, live.deviceId)
                 finish()
             } else if (allowed()) live.send(LiveEvent.Opened) else ask()
         }

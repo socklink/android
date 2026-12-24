@@ -10,7 +10,8 @@ A modern, material-designed Android client for the **Android ↔ Desktop SockLin
 - **Universal Clipboard Sync**: Dynamically synchronizes clipboard content between the desktop and Android device in the background.
 - **File & Media Sharing**: Send files, media, and images directly to and from your desktop. Uses Android's `FileProvider` to intercept native Android share intents (`SEND` / `SEND_MULTIPLE`).
 - **Remote Desktop Media Control**: Monitor desktop playback and control volume levels from the palm of your hand.
-- **Terminal Execution & AI Agent**: Run secure shell commands on your desktop, capture screenshots, and query an integrated Gemini-powered AI agent (`AiAgent.kt`) to translate natural language queries into native desktop commands.
+- **Terminal**: Run shell commands on your desktop over the encrypted connection.
+- **Live mode**: Say what you want the computer to do. The phone listens, works through the task step by step and answers aloud. It runs on Gemini Nano on the phone, so it needs a phone with AICore. Commands and risky clicks wait for your OK, by tap or by saying "yes".
 - **Quick Settings Tile**: Adds a system quick settings tile to trigger immediate clipboard synchronization.
 
 ---
@@ -27,15 +28,20 @@ app/
 │   │   │   ├── model/        # Broadcast models and protocol envelopes
 │   │   │   ├── protocol/     # ServerMessage schemas and state handling
 │   │   │   └── TcpClient.kt  # Low-level TCP connections and event loop
+│   │   ├── agent/            # Live mode: control of the computer by voice
+│   │   │   ├── core/         # Agents, loop and rules; no Android code, covered by unit tests
+│   │   │   ├── brain/        # The model behind the Brain interface (Gemini Nano)
+│   │   │   ├── desktop/      # Connection to the computer, reading its screen
+│   │   │   ├── speech/       # Speech recognition and text-to-speech
+│   │   │   ├── session/      # What the Live screen shows, as a pure state reducer
+│   │   │   └── live/         # The Live screen, its sheets and the first-run setup
 │   │   ├── system/           # OS-level integration and background services
-│   │   │   ├── AiAgent.kt    # Gemini-powered agent using Google AI Edge SDK
 │   │   │   ├── SyncService.kt# Foreground service keeping the P2P connection alive
 │   │   │   └── ClipboardTileService.kt # Quick settings tile controller
 │   │   ├── ui/               # Activities, view adapters, and UI layers
 │   │   │   ├── MainActivity.kt        # Main device discovery list dashboard
 │   │   │   ├── DeviceDetailActivity.kt # Device status and feature portal
-│   │   │   ├── TerminalActivity.kt    # Secure shell interface
-│   │   │   └── AgentActivity.kt       # Conversation interface with the AI Agent
+│   │   │   └── TerminalActivity.kt    # Secure shell interface
 │   │   └── SyncApp.kt        # Application subclass holding the global device/state cache
 │   └── res/                  # Layout layouts, strings, menus, and XML definitions
 ├── gradle/                   # Dependency Catalog (libs.versions.toml)
@@ -47,7 +53,7 @@ app/
 
 ## Firebase Configuration & Integration
 
-This project integrates **Firebase AI** (Google AI Edge SDK) for running the conversational developer agent locally, and **Firebase Analytics** for usage insights.
+This project uses **Firebase Analytics** for usage insights. Live mode doesn't use Firebase: its model runs on the phone.
 
 ### Setting Up Firebase for the App
 
@@ -66,16 +72,6 @@ To build and run the app with Firebase capabilities enabled:
    - Download the generated `google-services.json` file.
    - Place this file inside the `app/app/` subdirectory (i.e. `/home/adhil/projects/sync/app/app/google-services.json`).
    - Note: The `com.google.gms.google-services` gradle plugin is already applied to build and compile the application.
-
-4. **Gemini / Google AI API Configuration**:
-   - The AI Agent (`AiAgent.kt`) instantiates the Google AI backend:
-     ```kotlin
-     Firebase.ai(backend = GenerativeBackend.googleAI()).generativeModel(
-         modelName = "gemini-3.1-flash-lite",
-         ...
-     )
-     ```
-   - Make sure your Google AI API key is configured or set up in your development environment/device variables as per Google/Firebase documentation to enable full functionality of the Gemini-powered agent.
 
 ---
 

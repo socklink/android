@@ -2,7 +2,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <!-- ML Kit GenAI needs API 26; voice control checks availability at runtime. -->
+    <!-- ML Kit GenAI needs API 26; Live mode checks availability at runtime. -->
     <uses-sdk tools:overrideLibrary="com.google.mlkit.genai.prompt,com.google.mlkit.genai.common" />
 
 
@@ -99,13 +99,10 @@
             android:windowSoftInputMode="adjustResize" />
 
         <activity
-            android:name=".ui.VoiceSetupActivity"
+            android:name=".agent.live.LiveSetupActivity"
             android:exported="false"
-            android:parentActivityName=".ui.DeviceDetailActivity" />
-        <activity
-            android:name=".ui.VoiceControlActivity"
-            android:exported="false"
-            android:parentActivityName=".ui.DeviceDetailActivity" />
+            android:parentActivityName=".ui.DeviceDetailActivity"
+            android:theme="@style/Theme.Sync.Live" />
 
         <activity
             android:name=".agent.live.LiveActivity"

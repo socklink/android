@@ -1,4 +1,4 @@
-package sols.sync.voice
+package sols.sync.agent.desktop
 
 import android.graphics.Bitmap
 import com.google.mlkit.vision.common.InputImage

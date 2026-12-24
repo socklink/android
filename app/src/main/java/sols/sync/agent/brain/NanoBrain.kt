@@ -11,7 +11,6 @@ import sols.sync.agent.core.PromptTooLong
 import sols.sync.agent.core.ScreenImage
 import sols.sync.agent.core.ToolCall
 import sols.sync.agent.desktop.Shot
-import sols.sync.voice.GeminiNano
 
 /** The model can't be used now; the message says what helps. */
 class BrainProblem(message: String, cause: Throwable? = null) : Exception(message, cause)

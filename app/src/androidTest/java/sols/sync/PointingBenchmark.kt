@@ -12,13 +12,15 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Test
 import org.junit.runner.RunWith
+import sols.sync.agent.core.Agents
+import sols.sync.agent.core.ContextBuilder
+import sols.sync.agent.core.Wording
 import sols.sync.ui.MainActivity
-import sols.sync.voice.GeminiNano
-import sols.sync.voice.Point
-import sols.sync.voice.Route
-import sols.sync.voice.Screen
-import sols.sync.voice.ScreenPointer
-import sols.sync.voice.ScreenReader
+import sols.sync.agent.brain.GeminiNano
+import sols.sync.agent.desktop.Point
+import sols.sync.agent.desktop.Screen
+import sols.sync.agent.desktop.ScreenPointer
+import sols.sync.agent.desktop.ScreenReader
 import java.io.File
 import kotlin.math.hypot
 
@@ -81,7 +83,7 @@ class PointingBenchmark {
 
     private suspend fun routes() {
         val tasks = mapOf(
-            Route.TERMINAL to listOf(
+            Agents.SYSTEM to listOf(
                 "how much disk space is left", "open files", "what is my ip address", "which process uses the most cpu",
                 "create a file notes.txt in documents", "how long has the computer been on", "list my downloads",
                 "open chrome", "mute the sound", "which ubuntu version is this",
@@ -90,7 +92,7 @@ class PointingBenchmark {
                 "how hot is the cpu", "copy report.pdf to documents", "restart the bluetooth service",
                 "who is logged in", "is firefox installed"
             ),
-            Route.SCREEN to listOf(
+            Agents.SCREEN to listOf(
                 "open the file menu in the terminal app", "click on save", "scroll down", "what is on my screen",
                 "type hello world in the text editor", "close this popup", "open youtube and play the first video",
                 "press the play button", "open settings and click on wifi", "reply ok in the open chat",
@@ -101,10 +103,10 @@ class PointingBenchmark {
         var ok = 0; var n = 0
         for ((want, list) in tasks) for (t in list) {
             val t0 = System.nanoTime()
-            val rule = Route.obvious(t)
-            val got = rule ?: Route.parse(nano.generate(Route.prompt(t)))
+            val rule = if (Wording.onlyOpensAnApp(t)) Agents.SYSTEM else if (Wording.needsScreen(t)) Agents.SCREEN else null
+            val got = rule ?: ContextBuilder.parseRoute(nano.generate(ContextBuilder.route(t)))
             n++; if (got == want) ok++
-            log("route '$t' ${if (rule != null) "rule" else "model"} $got ${if (got == want) "OK" else "WRONG"} ${(System.nanoTime() - t0) / 1_000_000}ms")
+            log("route '$t' ${if (rule != null) "rule" else "model"} ${got?.name} ${if (got == want) "OK" else "WRONG"} ${(System.nanoTime() - t0) / 1_000_000}ms")
         }
         log("SUMMARY routes $ok/$n")
     }

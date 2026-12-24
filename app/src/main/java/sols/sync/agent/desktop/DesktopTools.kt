@@ -26,12 +26,6 @@ import sols.sync.agent.core.ScreenImage
 import sols.sync.agent.core.Tool
 import sols.sync.agent.core.ToolCall
 import sols.sync.agent.core.ToolResult
-import sols.sync.voice.ActiveWindow
-import sols.sync.voice.Box
-import sols.sync.voice.Point
-import sols.sync.voice.Screen
-import sols.sync.voice.ScreenPointer
-import sols.sync.voice.ScreenReader
 import kotlin.math.roundToInt
 
 /** A picture of the computer's screen; [width] and [height] are the screen's own size. */

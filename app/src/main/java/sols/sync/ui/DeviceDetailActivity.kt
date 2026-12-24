@@ -20,6 +20,7 @@ import com.google.android.material.button.MaterialButton
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import sols.sync.R
 import sols.sync.SyncApp
+import sols.sync.agent.live.LiveSetupActivity
 import sols.sync.network.model.BroadcastMessage
 import sols.sync.system.TrustedPeersStore
 import sols.sync.system.SyncService
@@ -181,7 +182,7 @@ class DeviceDetailActivity : AppCompatActivity() {
             }
         }
 
-        // Voice Control
+        // Live mode
         findViewById<android.view.View>(R.id.btn_quick_action_voice).setOnClickListener {
             val app = applicationContext as SyncApp
             val state = app.deviceStates[deviceId] ?: "Disconnected"
@@ -189,9 +190,9 @@ class DeviceDetailActivity : AppCompatActivity() {
             if (state != "Connected") {
                 android.widget.Toast.makeText(this, "Device is not connected", android.widget.Toast.LENGTH_SHORT).show()
             } else if (info?.enabled != true) {
-                android.widget.Toast.makeText(this, "Enable terminal access on the desktop to use voice control", android.widget.Toast.LENGTH_SHORT).show()
+                android.widget.Toast.makeText(this, "Enable terminal access on the desktop to use Live mode", android.widget.Toast.LENGTH_SHORT).show()
             } else {
-                VoiceSetupActivity.open(this, deviceId)
+                LiveSetupActivity.open(this, deviceId)
             }
         }
 

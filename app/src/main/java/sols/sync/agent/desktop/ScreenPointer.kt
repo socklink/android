@@ -1,6 +1,7 @@
-package sols.sync.voice
+package sols.sync.agent.desktop
 
 import sols.sync.AppLog
+import sols.sync.agent.brain.GeminiNano
 import android.graphics.Bitmap
 import android.util.Log
 import kotlinx.coroutines.CancellationException

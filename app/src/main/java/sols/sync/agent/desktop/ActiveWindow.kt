@@ -1,4 +1,4 @@
-package sols.sync.voice
+package sols.sync.agent.desktop
 
 import kotlin.math.abs
 

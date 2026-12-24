@@ -30,8 +30,8 @@ import kotlinx.coroutines.launch
 import sols.sync.R
 import sols.sync.agent.session.LiveEvent
 import sols.sync.agent.session.Phase
-import sols.sync.voice.GeminiNano
-import sols.sync.voice.NanoModel
+import sols.sync.agent.brain.GeminiNano
+import sols.sync.agent.brain.NanoModel
 
 abstract class LiveSheet(private val layout: Int) : BottomSheetDialogFragment() {
     protected val live: LiveViewModel by lazy { ViewModelProvider(requireActivity())[LiveViewModel::class.java] }

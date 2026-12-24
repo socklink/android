@@ -29,10 +29,10 @@ import sols.sync.agent.session.LiveEvent
 import sols.sync.agent.session.LiveSession
 import sols.sync.agent.speech.AndroidSpeechInput
 import sols.sync.agent.speech.AndroidSpeechOutput
-import sols.sync.voice.GeminiNano
-import sols.sync.voice.NanoModel
-import sols.sync.voice.ScreenPointer
-import sols.sync.voice.ScreenReader
+import sols.sync.agent.brain.GeminiNano
+import sols.sync.agent.brain.NanoModel
+import sols.sync.agent.desktop.ScreenPointer
+import sols.sync.agent.desktop.ScreenReader
 
 /** Puts the parts of the agent together and keeps them while the screen is rotated. */
 class LiveViewModel(app: Application) : AndroidViewModel(app) {

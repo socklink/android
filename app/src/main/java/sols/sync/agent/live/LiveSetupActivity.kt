@@ -1,14 +1,16 @@
-package sols.sync.ui
+package sols.sync.agent.live
 
 import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Color
 import android.os.Bundle
 import android.text.format.Formatter
 import android.view.View
 import android.widget.ImageView
 import android.widget.TextView
+import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
@@ -22,32 +24,34 @@ import com.google.android.material.progressindicator.LinearProgressIndicator
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import sols.sync.R
-import sols.sync.voice.GeminiNano
-import sols.sync.voice.GeminiNano.Availability
+import sols.sync.agent.brain.GeminiNano
+import sols.sync.agent.brain.GeminiNano.Availability
 
 /**
- * First-run screen for voice control: checks the device, asks for the microphone and
- * downloads Gemini Nano through AICore. Opens [VoiceControlActivity] once everything is ready.
+ * First-run screen for Live mode: checks the device, asks for the microphone and
+ * downloads Gemini Nano through AICore. Opens [LiveActivity] once everything is ready.
  */
-class VoiceSetupActivity : AppCompatActivity() {
+class LiveSetupActivity : AppCompatActivity() {
 
     companion object {
         private const val EXTRA_DEVICE_ID = "device_id"
         const val PREFS = "voice_prefs"
         const val KEY_READY = "setup_done"
 
-        /** Opens setup the first time, voice control afterwards. */
+        /** Opens setup the first time, Live mode afterwards. */
         fun open(context: Context, deviceId: String) {
             val done = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_READY, false)
-            val target = if (done) VoiceControlActivity::class.java else VoiceSetupActivity::class.java
-            context.startActivity(Intent(context, target).putExtra(EXTRA_DEVICE_ID, deviceId))
+            context.startActivity(if (done) LiveActivity.intent(context, deviceId) else setup(context, deviceId))
         }
 
         /** Runs setup once more, for when the model has gone missing. */
         fun again(context: Context, deviceId: String) {
             context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY_READY, false).apply()
-            context.startActivity(Intent(context, VoiceSetupActivity::class.java).putExtra(EXTRA_DEVICE_ID, deviceId))
+            context.startActivity(setup(context, deviceId))
         }
+
+        private fun setup(context: Context, deviceId: String) =
+            Intent(context, LiveSetupActivity::class.java).putExtra(EXTRA_DEVICE_ID, deviceId)
     }
 
     private class Step(val root: View) {
@@ -86,12 +90,13 @@ class VoiceSetupActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
-        setContentView(R.layout.activity_voice_setup)
+        val bars = SystemBarStyle.dark(Color.TRANSPARENT)
+        enableEdgeToEdge(bars, bars)
+        setContentView(R.layout.activity_live_setup)
         deviceId = intent.getStringExtra(EXTRA_DEVICE_ID) ?: run { finish(); return }
         nano = GeminiNano(this)
 
-        ViewCompat.setOnApplyWindowInsetsListener(findViewById(R.id.voice_setup_root)) { v, insets ->
+        ViewCompat.setOnApplyWindowInsetsListener(findViewById(R.id.setup_root)) { v, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
             v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
             insets
@@ -99,7 +104,7 @@ class VoiceSetupActivity : AppCompatActivity() {
         findViewById<MaterialToolbar>(R.id.toolbar).setNavigationOnClickListener { finish() }
 
         val steps = findViewById<android.widget.LinearLayout>(R.id.steps)
-        fun addStep() = Step(layoutInflater.inflate(R.layout.item_voice_step, steps, false)).also { steps.addView(it.root) }
+        fun addStep() = Step(layoutInflater.inflate(R.layout.item_setup_step, steps, false)).also { steps.addView(it.root) }
         stepDevice = addStep(); stepMic = addStep(); stepModel = addStep()
 
         btn = findViewById(R.id.btn_primary)
@@ -158,14 +163,14 @@ class VoiceSetupActivity : AppCompatActivity() {
         )
 
         downloadBlock.visibility = if (downloading) View.VISIBLE else View.GONE
-        tvFootnote.text = if (unsupported != null) "Voice control needs Gemini Nano, so it can't be turned on for this phone." else ""
+        tvFootnote.text = if (unsupported != null) "Live mode needs Gemini Nano, so it can't be turned on for this phone." else ""
         tvFootnote.visibility = if (tvFootnote.text.isEmpty()) View.GONE else View.VISIBLE
 
         btn.isEnabled = unsupported == null && !downloading
         btn.text = when {
             unsupported != null -> "Not supported on this phone"
             !mic -> "Allow microphone"
-            ready -> "Start voice control"
+            ready -> "Start Live mode"
             downloading -> "Downloading…"
             downloadError != null -> "Retry download"
             else -> "Download Gemini Nano"
@@ -223,7 +228,7 @@ class VoiceSetupActivity : AppCompatActivity() {
 
     private fun finishSetup() {
         getSharedPreferences(PREFS, MODE_PRIVATE).edit().putBoolean(KEY_READY, true).apply()
-        startActivity(Intent(this, VoiceControlActivity::class.java).putExtra(EXTRA_DEVICE_ID, deviceId))
+        startActivity(LiveActivity.intent(this, deviceId))
         finish()
     }
 }
