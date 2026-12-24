@@ -19,4 +19,13 @@
     <string name="agent_hint">Ask your computer to…</string>
     <!-- Where crash reports are addressed; empty lets the user type it. -->
     <string name="crash_report_email" translatable="false"></string>
+    <string name="live_close">Close Live mode</string>
+    <string name="live_type">Type instead</string>
+    <string name="live_steps">Steps</string>
+    <string name="live_steps_empty">What the agent does on your computer shows up here.</string>
+    <string name="live_allow">Run</string>
+    <string name="live_deny">Don’t run</string>
+    <string name="live_settings">Open app settings</string>
+    <string name="live_hint">What should I do?</string>
+    <string name="live_send">Send</string>
 </resources>

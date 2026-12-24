@@ -42,6 +42,12 @@ class VoiceSetupActivity : AppCompatActivity() {
             val target = if (done) VoiceControlActivity::class.java else VoiceSetupActivity::class.java
             context.startActivity(Intent(context, target).putExtra(EXTRA_DEVICE_ID, deviceId))
         }
+
+        /** Runs setup once more, for when the model has gone missing. */
+        fun again(context: Context, deviceId: String) {
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY_READY, false).apply()
+            context.startActivity(Intent(context, VoiceSetupActivity::class.java).putExtra(EXTRA_DEVICE_ID, deviceId))
+        }
     }
 
     private class Step(val root: View) {
