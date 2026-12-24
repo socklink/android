@@ -11,7 +11,7 @@ A modern, material-designed Android client for the **Android ↔ Desktop SockLin
 - **File & Media Sharing**: Send files, media, and images directly to and from your desktop. Uses Android's `FileProvider` to intercept native Android share intents (`SEND` / `SEND_MULTIPLE`).
 - **Remote Desktop Media Control**: Monitor desktop playback and control volume levels from the palm of your hand.
 - **Terminal**: Run shell commands on your desktop over the encrypted connection.
-- **Live mode**: Say what you want the computer to do. The phone listens, works through the task step by step and answers aloud. It runs on Gemini Nano on the phone, so it needs a phone with AICore. Commands and risky clicks wait for your OK, by tap or by saying "yes".
+- **Live mode**: Say what you want the computer to do. The phone listens, works through the task step by step and answers aloud. It runs on Gemini Nano on the phone, so it needs a phone with AICore. Commands and risky clicks wait for your OK, by tap or by saying "yes". The AI is a piece of gel whose colour, shape and movement show whether it listens, thinks, works, asks or answers. Steady noise such as a fan is turned down before speech is recognized (Android 13 and later).
 - **Quick Settings Tile**: Adds a system quick settings tile to trigger immediate clipboard synchronization.
 
 ---

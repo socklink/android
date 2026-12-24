@@ -5,6 +5,7 @@ import android.animation.ValueAnimator
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
 import android.net.Uri
@@ -29,13 +30,13 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.google.android.material.button.MaterialButton
-import com.google.android.material.color.MaterialColors
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import sols.sync.R
 import sols.sync.agent.session.LiveEvent
 import sols.sync.agent.session.LiveState
 import sols.sync.agent.session.Phase
+import sols.sync.agent.session.words
 import sols.sync.agent.speech.AndroidSpeechInput
 
 /** Hands-free control of the computer, full screen: it listens, acts, answers and listens again. */
@@ -43,11 +44,13 @@ class LiveActivity : AppCompatActivity() {
 
     private val live: LiveViewModel by viewModels()
 
-    private lateinit var orb: VoiceOrbView
+    private lateinit var gel: GelView
+    private lateinit var status: TextView
     private lateinit var caption: TextView
     private lateinit var headline: TextView
     private lateinit var approve: View
     private lateinit var settings: View
+    private lateinit var allow: MaterialButton
     private lateinit var mic: MaterialButton
     private lateinit var type: View
 
@@ -72,7 +75,8 @@ class LiveActivity : AppCompatActivity() {
             v.setPadding(edges.left, edges.top, edges.right, edges.bottom)
             insets
         }
-        orb = findViewById(R.id.orb)
+        gel = findViewById(R.id.gel)
+        status = findViewById(R.id.status)
         caption = findViewById(R.id.caption)
         headline = findViewById(R.id.headline)
         approve = findViewById(R.id.approve)
@@ -82,11 +86,12 @@ class LiveActivity : AppCompatActivity() {
 
         findViewById<TextView>(R.id.title).text = live.computer
         findViewById<View>(R.id.btn_close).setOnClickListener { finish() }
-        findViewById<View>(R.id.btn_allow).setOnClickListener { live.send(LiveEvent.Decided(true)) }
+        allow = findViewById(R.id.btn_allow)
+        allow.setOnClickListener { live.send(LiveEvent.Decided(true)) }
         findViewById<View>(R.id.btn_deny).setOnClickListener { live.send(LiveEvent.Decided(false)) }
         findViewById<View>(R.id.btn_steps).setOnClickListener { StepsSheet().showOnce(supportFragmentManager) }
         type.setOnClickListener { TypeSheet().showOnce(supportFragmentManager) }
-        orb.setOnClickListener { live.send(LiveEvent.OrbTapped) }
+        gel.setOnClickListener { live.send(LiveEvent.OrbTapped) }
         mic.setOnClickListener { if (allowed() || !live.session.state.value.wantsToListen) live.send(LiveEvent.MicTapped) else ask() }
         settings.setOnClickListener {
             startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
@@ -95,7 +100,7 @@ class LiveActivity : AppCompatActivity() {
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 launch { live.session.state.collect(::render) }
-                launch { combine(live.input.level, live.output.level) { a, b -> maxOf(a, b) }.collect { orb.level = it } }
+                launch { combine(live.input.level, live.output.level) { a, b -> maxOf(a, b) }.collect { gel.level = it } }
             }
         }
         if (savedInstanceState == null) lifecycleScope.launch {
@@ -119,27 +124,10 @@ class LiveActivity : AppCompatActivity() {
     private fun render(s: LiveState) {
         val before = shown
         shown = s
-        val counting = s.working && s.step > 0 && (s.phase == Phase.ACTING || s.phase == Phase.THINKING)
-        orb.active = s.hearing || s.phase == Phase.SPEAKING
-        orb.thinking = s.phase == Phase.THINKING
-        orb.show(
-            steps = s.step, running = s.phase == Phase.ACTING, pulses = s.pulses,
-            colorAttr = when (s.phase) {
-                Phase.APPROVING -> com.google.android.material.R.attr.colorTertiary
-                Phase.PROBLEM -> androidx.appcompat.R.attr.colorError
-                Phase.PAUSED -> com.google.android.material.R.attr.colorOnSurfaceVariant
-                else -> androidx.appcompat.R.attr.colorPrimary
-            },
-            icon = if (counting) 0 else when (s.phase) {
-                Phase.LISTENING -> R.drawable.ic_mic
-                Phase.THINKING, Phase.ACTING -> R.drawable.ic_sparkle
-                Phase.APPROVING -> R.drawable.ic_terminal
-                Phase.SPEAKING -> R.drawable.ic_volume_up
-                Phase.PAUSED -> R.drawable.ic_pause
-                Phase.PROBLEM -> R.drawable.ic_alert
-            }
-        )
-        orb.contentDescription = (if (counting) "Step ${s.step}. " else "") + when (s.phase) {
+        val mood = GelMood.of(s.phase)
+        gel.show(mood, s.pulses)
+        paint(mood, animate = before != null && before.phase != s.phase)
+        gel.contentDescription = when (s.phase) {
             Phase.THINKING, Phase.ACTING -> "Stop the task"
             Phase.SPEAKING -> "Interrupt"
             Phase.APPROVING -> "Answer by voice"
@@ -147,13 +135,12 @@ class LiveActivity : AppCompatActivity() {
             Phase.PAUSED, Phase.PROBLEM -> "Go on"
         }
 
-        caption.text = s.caption.ifBlank { if (s.phase == Phase.LISTENING && s.log.isEmpty()) "Try “How much disk space is left?”" else "" }
-        headline.text = s.headline.ifBlank { "What should I do?" }
-        headline.setTextColor(
-            MaterialColors.getColor(
-                headline, if (s.phase == Phase.PROBLEM) androidx.appcompat.R.attr.colorError else com.google.android.material.R.attr.colorOnSurface
-            )
-        )
+        val words = s.words()
+        status.text = words.state
+        caption.text = words.caption
+        caption.isVisible = words.caption.isNotEmpty()
+        headline.text = words.headline
+        if (before != null && before.phase != s.phase) arrive(headline)
         headline.typeface = if (s.phase == Phase.APPROVING) Typeface.MONOSPACE else Typeface.DEFAULT
         // Announced when something happened, not on every word heard.
         ViewCompat.setAccessibilityLiveRegion(
@@ -178,6 +165,37 @@ class LiveActivity : AppCompatActivity() {
         // The model only runs while this screen is visible.
         if (s.phase == Phase.PAUSED || s.phase == Phase.PROBLEM) window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         else window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    }
+
+    private var tint = 0
+    private var painting: ValueAnimator? = null
+
+    /** The controls take on the gel's colour. */
+    private fun paint(mood: GelMood, animate: Boolean) {
+        val to = mood.accent
+        if (to == tint) return
+        val from = tint
+        fun set(color: Int) {
+            tint = color
+            status.setTextColor(color)
+            mic.backgroundTintList = ColorStateList.valueOf(color)
+            allow.backgroundTintList = ColorStateList.valueOf(color)
+        }
+        painting?.cancel()
+        if (!animate) return set(to)
+        painting = ValueAnimator.ofArgb(from, to).apply {
+            duration = 350
+            addUpdateListener { set(it.animatedValue as Int) }
+            start()
+        }
+    }
+
+    /** New words rise into place. */
+    private fun arrive(view: View) {
+        view.animate().cancel()
+        view.alpha = 0f
+        view.translationY = 10 * resources.displayMetrics.density
+        view.animate().alpha(1f).translationY(0f).setDuration(260).setInterpolator(DecelerateInterpolator(2f)).start()
     }
 
     private var wide: Boolean? = null

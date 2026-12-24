@@ -38,7 +38,7 @@ class AndroidSpeechOutput(context: Context) : SpeechOutput {
         tts.setAudioAttributes(attributes)
         tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
             override fun onStart(id: String) = onMain(id) { level.value = 0.6f }
-            // No loudness is reported, so every word makes the bars jump.
+            // No loudness is reported, so every word makes the gel jump.
             override fun onRangeStart(id: String, start: Int, end: Int, frame: Int) =
                 onMain(id) { level.value = 0.45f + minOf(end - start, 10) * 0.05f + (start % 3) * 0.01f }
             override fun onDone(id: String) = onMain(id) { finished() }

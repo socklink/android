@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.AudioFormat
 import android.os.Build
 import android.os.Bundle
 import android.speech.RecognitionListener
@@ -15,11 +16,32 @@ import kotlinx.coroutines.flow.MutableStateFlow
 
 import sols.sync.agent.speech.SpeechInput.Result
 
-/** Android's speech recognition, on the phone itself where that is offered. Main thread only. */
-class AndroidSpeechInput(private val context: Context) : SpeechInput {
+/**
+ * Android's speech recognition, on the phone itself where that is offered. From Android 13 it gets
+ * sound that was cleaned of noise and echo first. Main thread only.
+ */
+class AndroidSpeechInput(
+    private val context: Context,
+    /** For the recogniser; null to pass the sound on as it is. */
+    private val filter: NoiseFilter? = NoiseFilter(NoiseFilter.GENTLE),
+    private val sound: () -> SoundSource = ::PhoneMicrophone,
+) : SpeechInput {
     override val level = MutableStateFlow(0f)
     private var recognizer: SpeechRecognizer? = null
     private var onDevice = Build.VERSION.SDK_INT >= 31 && SpeechRecognizer.isOnDeviceRecognitionAvailable(context)
+
+    /** Turned off when the recogniser can't work with it; then it uses the microphone itself. */
+    private var clean = Build.VERSION.SDK_INT >= 33
+
+    /** One hiccup shouldn't end the cleaning for good, so it is only skipped for one round at first. */
+    private var skip = false
+    private var troubles = 0
+
+    /** Both filters are kept between rounds, because the noise in the room stays the same. */
+    private val detector = NoiseFilter()
+
+    /** Rounds in a row in which somebody clearly spoke and nothing was recognised. */
+    private var unheard = 0
 
     /** The round whose results count; anything older is late. */
     private var round: Round? = null
@@ -36,12 +58,17 @@ class AndroidSpeechInput(private val context: Context) : SpeechInput {
         val mine = Round(onResult)
         round = mine
         r.setRecognitionListener(mine)
-        r.startListening(
-            Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-                .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
-                .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-        )
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+            .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+            .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+        if (Build.VERSION.SDK_INT >= 33) mine.openMicrophone()?.let {
+            intent.putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE, it.pipe)
+                .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_CHANNEL_COUNT, 1)
+                .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_ENCODING, AudioFormat.ENCODING_PCM_16BIT)
+                .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_SAMPLING_RATE, NoiseFilter.RATE)
+        }
+        r.startListening(intent)
     }
 
     private fun create() = if (Build.VERSION.SDK_INT >= 31 && onDevice) SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
@@ -49,6 +76,7 @@ class AndroidSpeechInput(private val context: Context) : SpeechInput {
 
     override fun stop() {
         if (round != null) recognizer?.cancel()
+        round?.closeMicrophone()
         round = null
         level.value = 0f
     }
@@ -61,9 +89,40 @@ class AndroidSpeechInput(private val context: Context) : SpeechInput {
 
     private inner class Round(private val onResult: (Result) -> Unit) : RecognitionListener {
         private val current get() = round === this
+        private var microphone: CleanMicrophone? = null
+
+        /** With sound from a pipe, the last result can be empty although the words came before. */
+        private var said: String? = null
+
+        /** Null when the recogniser should use the microphone itself. */
+        fun openMicrophone(): CleanMicrophone? {
+            if (!clean || skip) { skip = false; return null }
+            microphone = try {
+                CleanMicrophone(sound(), filter, detector, { if (current) level.value = it }, { if (current) recognizer?.stopListening() })
+            } catch (e: Exception) {
+                Log.w(TAG, "no clean sound", e)
+                null
+            }
+            return microphone
+        }
+
+        fun closeMicrophone() {
+            microphone?.close()
+        }
+
+        /** Tries once more without cleaning the sound. */
+        private fun plain() {
+            Log.i(TAG, "cleaned sound didn't work")
+            skip = true
+            if (++troubles >= 2) clean = false
+            val again = onResult
+            close()
+            listen(again)
+        }
 
         private fun end(result: Result) {
             if (!current) return
+            closeMicrophone()
             round = null
             level.value = 0f
             onResult(result)
@@ -77,20 +136,29 @@ class AndroidSpeechInput(private val context: Context) : SpeechInput {
 
         // Recognisers report about -2 dB for a quiet room and 10 dB for speech close by.
         override fun onRmsChanged(rmsdB: Float) {
-            if (current) level.value = ((rmsdB + 2) / 12).coerceIn(0f, 1f)
+            if (current && microphone == null) level.value = ((rmsdB + 2) / 12).coerceIn(0f, 1f)
         }
 
         override fun onPartialResults(partialResults: Bundle?) {
-            if (current) partialResults.text()?.let { onResult(Result.Partial(it)) }
+            if (current) partialResults.text()?.let { said = it; unheard = 0; onResult(Result.Partial(it)) }
         }
 
-        override fun onResults(results: Bundle?) = end(results.text()?.let { Result.Final(it) } ?: Result.Silence)
+        override fun onResults(results: Bundle?) {
+            val text = results.text() ?: said ?: return nothing()
+            unheard = 0
+            end(Result.Final(text))
+        }
+
+        private fun nothing() {
+            said?.let { return end(Result.Final(it)) }
+            if (current && microphone?.spoke == true && ++unheard >= 2) plain() else end(Result.Silence)
+        }
 
         override fun onError(error: Int) {
             if (!current) return
             Log.i(TAG, "speech error $error, on device: $onDevice")
             when {
-                error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> end(Result.Silence)
+                error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> nothing()
                 error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> end(Result.Problem(NO_PERMISSION))
                 // The language isn't on the phone: the phone's usual recogniser may still have it.
                 onDevice && error in MISSING_LANGUAGE && SpeechRecognizer.isRecognitionAvailable(context) -> {
@@ -99,6 +167,7 @@ class AndroidSpeechInput(private val context: Context) : SpeechInput {
                     close()
                     listen(again)
                 }
+                microphone != null -> plain()
                 else -> {
                     recognizer?.destroy()
                     recognizer = null

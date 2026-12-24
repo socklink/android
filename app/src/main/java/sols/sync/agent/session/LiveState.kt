@@ -36,7 +36,7 @@ data class LiveState(
     val caption: String = "",
     /** How many steps this task has taken; the last one is still running while [acting]. */
     val step: Int = 0,
-    /** Goes up with every step that worked, for the wave around the orb. */
+    /** Goes up with every step that worked, for the ring around the gel. */
     val pulses: Int = 0,
     val log: List<LogItem> = emptyList(),
     val approval: Approval? = null,

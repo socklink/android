@@ -38,11 +38,10 @@
             android:textColor="?attr/colorOnSurface" />
     </FrameLayout>
 
-    <sols.sync.agent.live.VoiceOrbView
-        android:id="@+id/orb"
+    <sols.sync.agent.live.GelView
+        android:id="@+id/gel"
         android:layout_width="match_parent"
         android:layout_height="0dp"
-        android:layout_margin="8dp"
         android:layout_weight="1" />
 
     <LinearLayout
@@ -54,19 +53,18 @@
         android:paddingBottom="32dp">
 
         <TextView
-            android:id="@+id/caption"
+            android:id="@+id/status"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:ellipsize="end"
             android:gravity="center"
             android:maxLines="2"
-            android:textAppearance="?attr/textAppearanceTitleMedium"
-            android:textColor="?attr/colorOnSurfaceVariant" />
+            android:textAppearance="?attr/textAppearanceTitleMedium" />
 
         <sols.sync.agent.live.LimitedScrollView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="16dp"
+            android:layout_marginTop="8dp"
             android:fillViewport="true"
             android:minHeight="64dp">
 
@@ -78,6 +76,17 @@
                 android:textAppearance="?attr/textAppearanceHeadlineSmall"
                 android:textColor="?attr/colorOnSurface" />
         </sols.sync.agent.live.LimitedScrollView>
+
+        <TextView
+            android:id="@+id/caption"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:ellipsize="end"
+            android:gravity="center"
+            android:maxLines="2"
+            android:textAppearance="?attr/textAppearanceBodyLarge"
+            android:textColor="?attr/colorOnSurfaceVariant" />
 
         <LinearLayout
             android:id="@+id/approve"
@@ -105,8 +114,7 @@
                 android:layout_weight="1"
                 android:minHeight="56dp"
                 android:text="@string/live_allow"
-                android:textColor="?attr/colorOnTertiary"
-                app:backgroundTint="?attr/colorTertiary" />
+                android:textColor="@android:color/black" />
         </LinearLayout>
 
         <com.google.android.material.button.MaterialButton
@@ -136,12 +144,18 @@
                 android:layout_width="88dp"
                 android:layout_height="88dp"
                 android:layout_marginHorizontal="20dp"
+                android:insetLeft="0dp"
                 android:insetTop="0dp"
+                android:insetRight="0dp"
                 android:insetBottom="0dp"
                 android:padding="0dp"
+                android:paddingStart="0dp"
+                android:paddingEnd="0dp"
                 app:cornerRadius="44dp"
                 app:icon="@drawable/ic_mic"
                 app:iconGravity="textStart"
+                app:iconPadding="0dp"
+                app:iconTint="@android:color/black"
                 app:iconSize="36dp" />
 
             <com.google.android.material.button.MaterialButton
