@@ -71,6 +71,7 @@ dependencies {
     implementation(libs.androidx.media)
     implementation(libs.coil)
     implementation(libs.mlkit.genai.prompt)
+    implementation(libs.mlkit.genai.decision)
     implementation(libs.mlkit.text.recognition)
     testImplementation(libs.junit)
     androidTestImplementation(libs.androidx.espresso.core)

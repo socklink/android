@@ -45,6 +45,13 @@ class Screen(val width: Int, val height: Int, val lines: List<List<Word>>) {
         }
     }
 
+    /** Every line with its centre. */
+    val labels: List<Pair<String, Point>> by lazy {
+        lines.filter { it.isNotEmpty() }.map { l ->
+            l.joinToString(" ") { it.text } to Point((l.minOf { it.left } + l.maxOf { it.right }) / 2, (l.minOf { it.top } + l.maxOf { it.bottom }) / 2)
+        }
+    }
+
     /** Centres of every place [target] can be read as a label of its own, or else anywhere, exactly. */
     fun findAll(target: String): List<Point> {
         val wanted = target.split(Regex("\\s+")).map(::normalize).filter { it.isNotEmpty() }

@@ -6,12 +6,11 @@ import android.graphics.Bitmap
 import android.os.Build
 import android.util.Log
 import com.google.mlkit.genai.common.DownloadStatus
-import com.google.mlkit.genai.common.ExperimentalGenAiApi
 import com.google.mlkit.genai.common.FeatureStatus
-import com.google.mlkit.genai.common.FunctionCall
-import com.google.mlkit.genai.prompt.Feature
-import com.google.mlkit.genai.prompt.SystemInstruction
-import com.google.mlkit.genai.schema.tools.FunctionDeclaration
+import com.google.mlkit.genai.decision.BooleanQuestion
+import com.google.mlkit.genai.decision.ChoiceQuestion
+import com.google.mlkit.genai.decision.DecisionMaker
+import com.google.mlkit.genai.decision.DecisionMaking
 import com.google.mlkit.genai.prompt.GenerateContentRequest
 import com.google.mlkit.genai.prompt.GenerateContentResponse
 import com.google.mlkit.genai.prompt.Generation
@@ -192,29 +191,52 @@ class GeminiNano(context: Context) {
         return m.generateContent(generateContentRequest(TextPart(prompt)) { tune() }).text()
     }
 
-    /** How many tokens a request and its answer may have together. */
-    suspend fun tokenLimit(): Int = runCatching { model?.getTokenLimit() }.getOrNull()?.takeIf { it > 0 } ?: 4000
+    // ── Decisions ────────────────────────────────────────────────────────────
 
-    private var toolsOffered: Pair<NanoModel, Boolean>? = null
+    private val decider: DecisionMaker? by lazy { if (Build.VERSION.SDK_INT < 26) null else runCatching { DecisionMaking.getClient() }.getOrNull() }
+    private var decides: Boolean? = null
 
-    /** Whether the model in use has function calling. */
-    @OptIn(ExperimentalGenAiApi::class)
-    suspend fun callsTools(): Boolean {
-        toolsOffered?.takeIf { it.first == selected }?.let { return it.second }
-        val offered = runCatching { model?.getAvailableFeatures()?.contains(Feature.FUNCTION_CALLING) }.getOrNull() ?: return false
-        toolsOffered = selected to offered
-        return offered
+    /** Whether this phone can choose between options without writing, which needs a recent Gemini Nano. */
+    suspend fun decides(): Boolean = decides ?: (runCatching { decider?.checkStatus() }.getOrNull() == FeatureStatus.AVAILABLE).also { decides = it }
+
+    /** How likely each of [options] answers [question], going by [state]. The rest to 1 is "none". */
+    suspend fun weigh(state: String, question: String, options: List<String>): List<Double> {
+        val listed = options.mapIndexed { i, o -> ChoiceQuestion.Option("${i + 1}", o) } + ChoiceQuestion.Option(NONE, "none of these")
+        val answer = checkNotNull(decider).decide(state, ChoiceQuestion("choice", question, listed))
+        return options.indices.map { answer.probabilities["${it + 1}"]?.toDouble() ?: 0.0 }
     }
 
-    /** Lets the model choose one of [tools]. Null when it answered in words instead. */
-    @OptIn(ExperimentalGenAiApi::class)
-    suspend fun call(instructions: String, tools: List<FunctionDeclaration>, prompt: String, image: Bitmap?): FunctionCall? {
-        val m = model ?: error("Gemini Nano is not available")
-        val system = SystemInstruction(instructions)
-        val setup: GenerateContentRequest.Builder.() -> Unit = { tune(); setTools(tools) }
-        val request = if (image != null && acceptsImages) generateContentRequest(system, ImagePart(image), TextPart(prompt), setup)
-        else generateContentRequest(system, TextPart(prompt), setup)
-        return m.generateContent(request).candidates.firstOrNull()?.functionCalls?.firstOrNull()
+    /** How likely [statement] is true, going by [state]. */
+    suspend fun likelihood(state: String, statement: String): Double =
+        checkNotNull(decider).decide(state, BooleanQuestion("statement", statement)).probabilityTrue.toDouble()
+
+    // ── Planning ─────────────────────────────────────────────────────────────
+
+    private var planner: GenerativeModel? = null
+    private var plansWith: NanoModel? = null
+
+    /**
+     * Like [generate], but with the full model when the chosen one is the fast one and the full one is
+     * on the phone already. Used for plans: they are few, and a wrong one costs more than a second.
+     */
+    suspend fun generateCarefully(prompt: String): String {
+        if (!selected.fast) return generate(prompt)
+        if (plansWith != selected) {
+            planner?.close()
+            planner = listOf(NanoModel.FULL_PREVIEW, NanoModel.FULL).firstNotNullOfOrNull { variant ->
+                client(variant)?.let { m -> if (status(m) == Availability.Ready) m else null.also { m.close() } }
+            }
+            plansWith = selected
+        }
+        val m = planner ?: return generate(prompt)
+        return try {
+            m.generateContent(generateContentRequest(TextPart(prompt)) { tune() }).text()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            AppLog.w(TAG, "the full model couldn't answer, using the chosen one", e)
+            generate(prompt)
+        }
     }
 
     private fun GenerateContentRequest.Builder.tune() {
@@ -229,6 +251,7 @@ class GeminiNano(context: Context) {
         private const val TAG = "GeminiNano"
 
         private const val KEY_MODEL = "model"
+        private const val NONE = "none"
 
         /** e.g. "Google Tensor G4" on a Pixel 9, or null when the SoC isn't reported. */
         fun chipName(): String? {

@@ -1,22 +1,29 @@
 package sols.sync.agent.core
 
-/** What a model needs to choose the next step. */
-class DecisionRequest(
-    val agent: Agent,
-    val prompt: String,
-    val image: ScreenImage? = null,
-)
+/** A question with fixed answers. [evidence] is what is known, [options] are what can be chosen. */
+class Question(val evidence: String, val ask: String, val options: List<String>)
 
-/** A language model. The only one for now is Gemini Nano on the phone; agents don't know which it is. */
+/**
+ * A small language model. It is never asked "what do you do next": it ranks a few options, says how
+ * likely a statement is, or writes something short. Everything around that is ordinary code.
+ */
 interface Brain {
-    /** How many characters a prompt may have, after [agent]'s own instructions and tools. */
-    suspend fun room(agent: Agent, picture: Boolean): Int
+    /** How likely each option is, in the same order. What is missing to 1 is "none of them". */
+    suspend fun weigh(question: Question): List<Double>
 
-    /** The next step, or null when no usable answer came back. */
-    suspend fun decide(request: DecisionRequest): ToolCall?
+    /** How likely [statement] is true, going by [evidence]. */
+    suspend fun judge(evidence: String, statement: String): Double
 
-    /** Plain text, with a look at [image] if there is one. */
-    suspend fun write(prompt: String, image: ScreenImage? = null): String
+    /**
+     * Plain text, with a look at [image] if there is one. [careful] asks for the most capable model
+     * there is, for the few answers that decide what will be done.
+     */
+    suspend fun write(prompt: String, image: ScreenImage? = null, careful: Boolean = false): String
+
+    companion object {
+        /** More options than this don't fit into one [Question]. */
+        const val MAX_OPTIONS = 24
+    }
 }
 
 /** The prompt didn't fit; try again with a shorter one. */

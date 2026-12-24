@@ -21,6 +21,12 @@ data class Point(val x: Int, val y: Int) {
  */
 class ScreenPointer(private val nano: GeminiNano) {
 
+    /** Where [target] can be read as it is, in [window] rather than elsewhere. Null when it isn't clear which place is meant. */
+    fun read(screen: Screen?, target: String, window: Box? = null): Point? {
+        val everywhere = screen?.findAll(target).orEmpty()
+        return everywhere.singleOrNull() ?: everywhere.filter { window?.contains(it.x, it.y) == true }.singleOrNull()
+    }
+
     /** [window] is the part of the screen the user is working in, tried before the rest. */
     suspend fun locate(image: Bitmap, screen: Screen?, target: String, where: String = "", window: Box? = null): Point? {
         val everywhere = screen?.findAll(target).orEmpty()

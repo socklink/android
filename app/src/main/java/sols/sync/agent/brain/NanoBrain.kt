@@ -4,51 +4,55 @@ import android.graphics.Bitmap
 import com.google.mlkit.genai.common.GenAiException
 import kotlinx.coroutines.delay
 import sols.sync.AppLog
-import sols.sync.agent.core.Agent
 import sols.sync.agent.core.Brain
-import sols.sync.agent.core.DecisionRequest
 import sols.sync.agent.core.PromptTooLong
+import sols.sync.agent.core.Question
 import sols.sync.agent.core.ScreenImage
-import sols.sync.agent.core.ToolCall
 import sols.sync.agent.desktop.Shot
 
 /** The model can't be used now; the message says what helps. */
 class BrainProblem(message: String, cause: Throwable? = null) : Exception(message, cause)
 
-/** Gemini Nano on the phone. Uses its function calling when the model has it, else JSON. */
+/**
+ * Gemini Nano on the phone. Choices go to ML Kit's Decision API where the phone has it: it answers in
+ * a fraction of a second with real probabilities. Elsewhere the model is asked for a number or a word.
+ */
 class NanoBrain(private val nano: GeminiNano) : Brain {
-    private var tokens = 0
+    /** Set once a decision failed for good, so that the next ones don't try again. */
+    private var plainText = false
 
-    /** Set once function calling failed, which Google still calls experimental. */
-    private var plainJson = false
-
-    private suspend fun callsTools() = !plainJson && nano.callsTools()
-
-    override suspend fun room(agent: Agent, picture: Boolean): Int {
-        if (tokens == 0) tokens = nano.tokenLimit()
-        val left = tokens - REPLY_TOKENS - if (picture) PICTURE_TOKENS else 0
-        return (left * CHARS_PER_TOKEN - ActionJson.instructions(agent).length).toInt().coerceIn(1200, 9000)
+    override suspend fun weigh(question: Question): List<Double> {
+        decided { nano.weigh(question.evidence, question.ask, question.options) }?.let { return it }
+        val list = question.options.withIndex().joinToString("\n") { "${it.index + 1}. ${it.value}" }
+        val reply = write("${question.evidence}\n$list\n0. none of these\n${question.ask} Reply with its number only.")
+        return Choices.fromNumber(reply, question.options.size)
     }
 
-    override suspend fun decide(request: DecisionRequest): ToolCall? {
-        val image = request.image?.small()
-        if (callsTools()) {
-            try {
-                guarded { nano.call(NanoTools.instructions(request.agent), NanoTools.declare(request.agent.tools), request.prompt, image) }
-                    ?.let(NanoTools::read)?.let { return it }
-                // It answered in words. Asking for JSON gets an action out of it.
-            } catch (e: GenAiException) {
-                if (e.errorCode !in setOf(GenAiException.ErrorCode.NOT_SUPPORTED, GenAiException.ErrorCode.REQUEST_PROCESSING_ERROR, GenAiException.ErrorCode.FEATURE_NOT_FOUND)) throw e
-                AppLog.w(TAG, "function calling failed, using JSON", e)
-                plainJson = true
-            }
+    override suspend fun judge(evidence: String, statement: String): Double =
+        decided { nano.likelihood(evidence, statement) }
+            ?: Choices.fromYesOrNo(write("$evidence\n\nIs this true? $statement\nReply with yes or no only."))
+
+    /** Null when the phone can't decide this way. */
+    private suspend fun <T> decided(block: suspend () -> T): T? {
+        if (plainText || !nano.decides()) return null
+        return try {
+            guarded(block)
+        } catch (e: PromptTooLong) {
+            null
+        } catch (e: GenAiException) {
+            AppLog.w(TAG, "the Decision API failed, asking in words", e)
+            plainText = true
+            null
         }
-        return ActionJson.parse(guarded { nano.generate(ActionJson.instructions(request.agent) + "\n\n" + request.prompt + " (JSON)", image) })
     }
 
-    override suspend fun write(prompt: String, image: ScreenImage?): String = guarded {
+    override suspend fun write(prompt: String, image: ScreenImage?, careful: Boolean): String = guarded {
         val picture = image?.small()
-        if (picture != null) nano.describe(prompt, picture) else nano.generate(prompt)
+        when {
+            picture != null -> nano.describe(prompt, picture)
+            careful -> nano.generateCarefully(prompt)
+            else -> nano.generate(prompt)
+        }
     }
 
     /** Waits a moment when the model is busy, and puts the other failures into words. */
@@ -84,10 +88,18 @@ class NanoBrain(private val nano: GeminiNano) : Brain {
     private companion object {
         const val TAG = "NanoBrain"
         const val MODEL_WIDTH = 1024
-        const val REPLY_TOKENS = 256
-        const val PICTURE_TOKENS = 600
-
-        /** English is nearer 4; element lists with numbers and quotes are denser. */
-        const val CHARS_PER_TOKEN = 2.8
     }
+}
+
+/** Reads choices out of plain answers, for phones without the Decision API. */
+object Choices {
+    /** A model that can't say how sure it is gets the benefit of the doubt, but not full trust. */
+    private const val SAID_SO = 0.7
+
+    fun fromNumber(reply: String, options: Int): List<Double> {
+        val picked = Regex("\\d+").find(reply)?.value?.toIntOrNull() ?: 0
+        return List(options) { if (it == picked - 1) SAID_SO else 0.0 }
+    }
+
+    fun fromYesOrNo(reply: String): Double = if (reply.trim().startsWith("y", ignoreCase = true)) SAID_SO else 1 - SAID_SO
 }

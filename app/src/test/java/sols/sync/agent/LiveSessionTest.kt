@@ -40,21 +40,22 @@ class LiveSessionTest {
         try { withTimeout(5000) { block(session) } } finally { scope.cancel() }
     }
     private suspend fun until(what: () -> Boolean) { while (!what()) delay(1) }
-    private val delete = call(Tool.RUN_COMMAND, "command" to "rm a")
+    private fun counting() = FakeBrain("ls ~/Downloads | wc -l").apply { choose = { "command:" }; says = "There are 42" }
+    private val count = call(Tool.RUN_COMMAND, "command" to "ls ~/Downloads | wc -l")
 
     @Test
     fun aSpokenYesRunsTheCommandAndListeningGoesOn() {
         val desktop = FakeDesktop().apply { ask = setOf(Tool.RUN_COMMAND) }
-        test(FakeBrain(delete, finish("Deleted it"), route = "SHELL"), desktop) { session ->
-            ear.hear("get rid of the file a")
+        test(counting(), desktop) { session ->
+            ear.hear("which process is the busiest one")
             until { session.state.value.phase == Phase.APPROVING }
             assertNull("the microphone is off while the phone talks", ear.on)
             assertTrue(desktop.calls.isEmpty())
             voice.end()
             ear.hear("yes")
             until { session.state.value.phase == Phase.SPEAKING }
-            assertEquals(listOf(delete), desktop.calls)
-            assertEquals("Deleted it", voice.said.last())
+            assertEquals(listOf(count), desktop.calls)
+            assertEquals("There are 42", voice.said.last())
             voice.end()
             assertNotNull(ear.on)
         }
@@ -63,8 +64,8 @@ class LiveSessionTest {
     @Test
     fun stoppingWhileAskedRunsNothing() {
         val desktop = FakeDesktop().apply { ask = setOf(Tool.RUN_COMMAND) }
-        test(FakeBrain(delete, route = "SHELL"), desktop) { session ->
-            ear.hear("get rid of the file a")
+        test(counting(), desktop) { session ->
+            ear.hear("which process is the busiest one")
             until { session.state.value.phase == Phase.APPROVING }
             session.dispatch(LiveEvent.Decided(false))
             until { session.state.value.phase == Phase.SPEAKING }

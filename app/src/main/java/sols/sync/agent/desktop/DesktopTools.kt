@@ -23,6 +23,7 @@ import sols.sync.agent.core.Desktop
 import sols.sync.agent.core.Element
 import sols.sync.agent.core.Observation
 import sols.sync.agent.core.ScreenImage
+import sols.sync.agent.core.Spot
 import sols.sync.agent.core.Tool
 import sols.sync.agent.core.ToolCall
 import sols.sync.agent.core.ToolResult
@@ -36,7 +37,7 @@ class Shot(val bitmap: Bitmap, val width: Int, val height: Int) : ScreenImage
  * reports them; otherwise the target is looked for in a picture, as recognised text first.
  */
 class DesktopTools(
-    private val link: DesktopLink,
+    private val link: AgentLink,
     private val reader: ScreenReader,
     private val pointer: ScreenPointer,
 ) : Desktop {
@@ -53,6 +54,7 @@ class DesktopTools(
     private var settle = 0L
 
     override val os get() = channel?.hello?.os.orEmpty()
+    override val offers get() = channel?.hello?.tools.orEmpty()
 
     override suspend fun connect() {
         if (channel?.isOpen != true) channel = link.open()
@@ -78,12 +80,14 @@ class DesktopTools(
         val reply = when (call.tool) {
             Tool.CLICK -> {
                 val element = call.element
+                val x = call.arg("x").toIntOrNull()
+                val y = call.arg("y").toIntOrNull()
                 if (element != null) send("click", approver) { put("snapshot", snapshot); put("element", element); kind(call) }
-                else {
-                    val at = locate(call.arg("target"), call.arg("where")) ?: return cantFind(call.arg("target"))
+                else if (x != null && y != null) {
+                    val at = Point(x, y)
                     marked = shot?.marked(listOf(at))
                     send("click", approver) { at.onScreen().let { put("x", it.x); put("y", it.y) }; kind(call) }
-                }
+                } else return cantFind(call.arg("target"))
             }
             Tool.DRAG -> {
                 val from = locate(call.arg("from"), "") ?: return cantFind(call.arg("from"))
@@ -103,15 +107,18 @@ class DesktopTools(
                 put("direction", call.arg("direction"))
                 put("amount", (call.arg("amount").toDoubleOrNull()?.roundToInt() ?: 5).coerceIn(1, 30))
             }
+            Tool.VOLUME -> send("volume", approver) {
+                call.arg("level").toIntOrNull()?.let { put("level", it) }
+                call.args["change"]?.let { put("change", it) }
+            }
             else -> send(call.tool.id, approver) { call.args.forEach { (k, v) -> put(k, v) } }
         }
-        if (call.tool.changesScreen) settle = if (call.tool == Tool.OPEN_APP) APP_START_MS else SETTLE_MS
-        val installed = (reply.data["installed"] as? JsonArray)?.joinToString { it.string() }.orEmpty()
+        if (call.tool.changesScreen) settle = SETTLE_MS
         val exit = (reply.data["exit_code"] as? JsonPrimitive)?.intOrNull
         return ToolResult(
             ok = reply.ok && (exit ?: 0) == 0,
             text = reply.text,
-            more = if (installed.isEmpty()) "" else "${reply.text} Installed: $installed",
+            installed = (reply.data["installed"] as? JsonArray).orEmpty().map { it.string() },
             image = marked,
             refused = reply.reason == "refused",
         )
@@ -209,6 +216,14 @@ class DesktopTools(
         return change.any
     }
 
+    override suspend fun point(target: String, where: String, guess: Boolean): Spot? {
+        val picture = shot ?: return null
+        val at = if (guess) pointer.locate(picture.bitmap, screen, target, where, window) else pointer.read(screen, target, window)
+        return at?.let { Spot(it.x, it.y) }
+    }
+
+    override val labels get() = screen?.labels.orEmpty().map { (text, at) -> text to Spot(at.x, at.y) }
+
     /** A position in [shot] for something that is only described. */
     private suspend fun locate(target: String, where: String): Point? {
         if (shot == null) look(picture = true)
@@ -222,8 +237,9 @@ class DesktopTools(
 
     private companion object {
         const val TAG = "DesktopTools"
-        const val SETTLE_MS = 700L
-        const val APP_START_MS = 2500L
+
+        /** Before the first look after an action; whoever needs a longer reaction looks again. */
+        const val SETTLE_MS = 250L
 
         /** Enough to read small text. */
         const val PICTURE_WIDTH = 1920

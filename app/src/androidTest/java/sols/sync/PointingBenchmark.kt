@@ -12,9 +12,6 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Test
 import org.junit.runner.RunWith
-import sols.sync.agent.core.Agents
-import sols.sync.agent.core.ContextBuilder
-import sols.sync.agent.core.Wording
 import sols.sync.ui.MainActivity
 import sols.sync.agent.brain.GeminiNano
 import sols.sync.agent.desktop.Point
@@ -55,7 +52,6 @@ class PointingBenchmark {
                 nano.select(model)
                 nano.warmup()
                 log("MODEL $model ${nano.baseName()}")
-                routes()
                 clicks("flame")
                 clicks("synth")
             }
@@ -79,36 +75,6 @@ class PointingBenchmark {
             n++; if (ok) hits++ else log("click $name '$t' got $p want $b")
         }
         log("SUMMARY click $name $hits/$n ${(System.nanoTime() - t0) / 1_000_000 / n}ms each")
-    }
-
-    private suspend fun routes() {
-        val tasks = mapOf(
-            Agents.SYSTEM to listOf(
-                "how much disk space is left", "open files", "what is my ip address", "which process uses the most cpu",
-                "create a file notes.txt in documents", "how long has the computer been on", "list my downloads",
-                "open chrome", "mute the sound", "which ubuntu version is this",
-                "find the biggest file in my home folder", "is the battery charging", "lock the computer",
-                "what time is it on the computer", "rename report.txt to final.txt",
-                "how hot is the cpu", "copy report.pdf to documents", "restart the bluetooth service",
-                "who is logged in", "is firefox installed"
-            ),
-            Agents.SCREEN to listOf(
-                "open the file menu in the terminal app", "click on save", "scroll down", "what is on my screen",
-                "type hello world in the text editor", "close this popup", "open youtube and play the first video",
-                "press the play button", "open settings and click on wifi", "reply ok in the open chat",
-                "search for flights on google", "play some music on spotify", "write an email to the team",
-                "go to the next slide", "select the first photo"
-            ),
-        )
-        var ok = 0; var n = 0
-        for ((want, list) in tasks) for (t in list) {
-            val t0 = System.nanoTime()
-            val rule = if (Wording.onlyOpensAnApp(t)) Agents.SYSTEM else if (Wording.needsScreen(t)) Agents.SCREEN else null
-            val got = rule ?: ContextBuilder.parseRoute(nano.generate(ContextBuilder.route(t)))
-            n++; if (got == want) ok++
-            log("route '$t' ${if (rule != null) "rule" else "model"} ${got?.name} ${if (got == want) "OK" else "WRONG"} ${(System.nanoTime() - t0) / 1_000_000}ms")
-        }
-        log("SUMMARY routes $ok/$n")
     }
 
     @Test

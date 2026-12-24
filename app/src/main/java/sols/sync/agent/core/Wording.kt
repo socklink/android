@@ -35,22 +35,29 @@ object Wording {
     /** Whether [message] stands on its own rather than answering the agent's question. */
     fun isNewRequest(message: String): Boolean = REQUEST.matches(message.trim())
 
-    private val QUESTION = Regex("(please )?(how|what|which|who|when|where|is|are|does|do)\\b.*", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
-    private val REFERS_BACK = Regex("\\b(this|here|it|that|these|those|there)\\b", RegexOption.IGNORE_CASE)
-    private val SHELL_WORDS = Regex("\\b(terminal|command|shell)\\b", RegexOption.IGNORE_CASE)
+    private val QUESTION = Regex("(please )?(how|what|whats|what's|which|who|who's|when|where|where's|why|is|are|does|do|did|has|have|tell me)\\b.*", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+    /** Whether the answer comes back in words rather than as something done. */
+    fun isQuestion(text: String): Boolean = QUESTION.matches(text.trim())
 
-    /** Whether a message goes on with the window in use, as "in this, create a folder" does. */
-    fun staysInWindow(message: String): Boolean =
-        !SHELL_WORDS.containsMatchIn(message) && (REFERS_BACK.containsMatchIn(message) || !QUESTION.matches(message.trim()))
+    /** "what does this error say?" can only be about what the user sees. */
+    fun refersToScreen(question: String): Boolean =
+        Regex("\\b(this|these|that|here|window|page|error|popup|message)\\b", RegexOption.IGNORE_CASE).containsMatchIn(question)
 
-    /** The goal once the user has answered a question about it. */
-    fun withAnswer(goal: String, answer: String): String =
-        if (onlyOpensAnApp(goal)) "open $answer" else "$goal\nThe user added: $answer"
+    /** What somebody wants done with unsaved changes; null when the words don't settle it. */
+    fun saveOrDiscard(answer: String): String? {
+        val s = answer.lowercase().replace("’", "'")
+        val dropsSave = Regex("\\b(don't|dont|do not|not|without|never)( \\w+)? sav(e|ing)").containsMatchIn(s)
+        val keeps = Regex("\\b(don't|dont|do not|not|never) (discard|throw|lose|delete)").containsMatchIn(s)
+        val save = Regex("\\b(save|keep)\\b").containsMatchIn(s) && !dropsSave || keeps
+        val discard = (Regex("\\b(discard|throw)\\b").containsMatchIn(s) && !keeps) || dropsSave
+        return if (save == discard) null else if (save) "save" else "discard"
+    }
 
-    private val UI_WORDS = Regex(
-        "\\b(click|tap|press|scroll|drag|menu|button|popup|pop-up|dialog|checkbox|tab|type|screenshot|on (my|the) screen)\\b",
-        RegexOption.IGNORE_CASE
-    )
+    fun asksForWindows(question: String): Boolean =
+        Regex("\\b(windows|apps|programs|applications)\\b.*\\b(open|running)\\b|\\bopen (windows|apps)\\b", RegexOption.IGNORE_CASE).containsMatchIn(question)
+
+    fun wantsDeleting(request: String): Boolean =
+        Regex("\\b(delet\\w*|remov\\w*|trash|bin|erase|throw|chuck|get rid|clean\\w*|clear|toss|discard|dump)\\b", RegexOption.IGNORE_CASE).containsMatchIn(request)
 
     private val LOOKUPS = listOf(
         "disk" to Regex("\\b(disk|storage|drive) (space|usage)\\b|\\b(free|enough|much) (disk|storage|space)\\b", RegexOption.IGNORE_CASE),
@@ -63,9 +70,6 @@ object Wording {
     /** The fact a plain question asks for, as "how much disk space is left?" asks for the disk. */
     fun lookup(goal: String): String? =
         if (!QUESTION.matches(goal.trim())) null else LOOKUPS.firstOrNull { it.second.containsMatchIn(goal) }?.first
-
-    /** Whether the wording alone says that a window has to be used. */
-    fun needsScreen(goal: String): Boolean = UI_WORDS.containsMatchIn(goal)
 
     /** Whether the user is asking about what is on the screen. */
     fun asksAboutScreen(goal: String): Boolean =

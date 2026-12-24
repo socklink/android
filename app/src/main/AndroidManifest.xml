@@ -3,7 +3,7 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <!-- ML Kit GenAI needs API 26; Live mode checks availability at runtime. -->
-    <uses-sdk tools:overrideLibrary="com.google.mlkit.genai.prompt,com.google.mlkit.genai.common" />
+    <uses-sdk tools:overrideLibrary="com.google.mlkit.genai.prompt,com.google.mlkit.genai.decision,com.google.mlkit.genai.common" />
 
 
     <uses-permission android:name="android.permission.INTERNET" />

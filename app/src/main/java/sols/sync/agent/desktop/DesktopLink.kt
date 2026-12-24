@@ -6,11 +6,16 @@ import sols.sync.SyncApp
 import sols.sync.network.tls.PinnedTls
 import sols.sync.system.TrustedPeersStore
 
-/** Opens an [AgentChannel] to a paired computer, over the same pinned TLS port as the terminal. */
-class DesktopLink(private val app: SyncApp, private val deviceId: String) {
-
+/** Where the channel to a computer comes from. */
+fun interface AgentLink {
     /** Throws a [DesktopProblem] that says what the user can do. */
-    suspend fun open(): AgentChannel = withContext(Dispatchers.IO) {
+    suspend fun open(): AgentChannel
+}
+
+/** Opens an [AgentChannel] to a paired computer, over the same pinned TLS port as the terminal. */
+class DesktopLink(private val app: SyncApp, private val deviceId: String) : AgentLink {
+
+    override suspend fun open(): AgentChannel = withContext(Dispatchers.IO) {
         val info = app.terminalInfos[deviceId]
         val live = app.discoveredCache[deviceId]
         if (info == null || live == null) throw DesktopProblem("Your computer is offline.")
