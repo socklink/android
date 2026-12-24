@@ -7,6 +7,8 @@ import android.content.pm.PackageManager
 import android.media.AudioFormat
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
@@ -45,6 +47,7 @@ class AndroidSpeechInput(
 
     /** The round whose results count; anything older is late. */
     private var round: Round? = null
+    private val main = Handler(Looper.getMainLooper())
 
     override fun listen(onResult: (Result) -> Unit) {
         stop()
@@ -69,6 +72,7 @@ class AndroidSpeechInput(
                 .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_SAMPLING_RATE, NoiseFilter.RATE)
         }
         r.startListening(intent)
+        mine.waitForWords()
     }
 
     private fun create() = if (Build.VERSION.SDK_INT >= 31 && onDevice) SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
@@ -94,11 +98,52 @@ class AndroidSpeechInput(
         /** With sound from a pipe, the last result can be empty although the words came before. */
         private var said: String? = null
 
+        /** What was said before the last pause: after one, the recogniser starts anew. */
+        private var before = ""
+        private var finishing = false
+
+        /** Nothing new was understood for a while, whatever the room still sounds like. */
+        private val wordsOver = Runnable { finish() }
+        private val overdue = Runnable {
+            if (!current) return@Runnable
+            Log.w(TAG, "the recogniser doesn't answer")
+            // It may still be busy, so the next round gets a new one.
+            recognizer?.destroy()
+            recognizer = null
+            nothing()
+        }
+
+        fun waitForWords() {
+            if (current && !finishing) main.postDelayed(wordsOver, FIRST_WORD_MS)
+        }
+
+        private fun waitForMore() {
+            if (finishing) return
+            main.removeCallbacks(wordsOver)
+            main.postDelayed(wordsOver, PAUSE_MS)
+        }
+
+        /** Asks for the result, and doesn't wait for it forever. */
+        private fun finish() {
+            if (!current || finishing) return
+            finishing = true
+            main.removeCallbacks(wordsOver)
+            val sound = microphone
+            if (sound == null) recognizer?.stopListening()
+            else {
+                // The sound ends by itself. Stopping at once would lose what isn't recognised yet.
+                sound.finish()
+                main.postDelayed(enough, CATCH_UP_MS)
+            }
+            main.postDelayed(overdue, ANSWER_MS)
+        }
+        private val enough = Runnable { if (current) recognizer?.stopListening() }
+
         /** Null when the recogniser should use the microphone itself. */
         fun openMicrophone(): CleanMicrophone? {
             if (!clean || skip) { skip = false; return null }
             microphone = try {
-                CleanMicrophone(sound(), filter, detector, { if (current) level.value = it }, { if (current) recognizer?.stopListening() })
+                CleanMicrophone(sound(), filter, detector, { if (current) level.value = it }, { finish() })
             } catch (e: Exception) {
                 Log.w(TAG, "no clean sound", e)
                 null
@@ -107,6 +152,9 @@ class AndroidSpeechInput(
         }
 
         fun closeMicrophone() {
+            main.removeCallbacks(wordsOver)
+            main.removeCallbacks(overdue)
+            main.removeCallbacks(enough)
             microphone?.close()
         }
 
@@ -129,7 +177,11 @@ class AndroidSpeechInput(
         }
 
         override fun onReadyForSpeech(params: Bundle?) {}
-        override fun onBeginningOfSpeech() {}
+        override fun onBeginningOfSpeech() {
+            if (!current) return
+            said?.let { before = it }
+            if (said != null) waitForMore()
+        }
         override fun onBufferReceived(buffer: ByteArray?) {}
         override fun onEndOfSpeech() {}
         override fun onEvent(eventType: Int, params: Bundle?) {}
@@ -140,13 +192,24 @@ class AndroidSpeechInput(
         }
 
         override fun onPartialResults(partialResults: Bundle?) {
-            if (current) partialResults.text()?.let { said = it; unheard = 0; onResult(Result.Partial(it)) }
+            val text = whole(partialResults.text() ?: return)
+            if (!current || text == said) return
+            said = text
+            unheard = 0
+            waitForMore()
+            onResult(Result.Partial(text))
         }
 
         override fun onResults(results: Bundle?) {
-            val text = results.text() ?: said ?: return nothing()
+            val text = results.text()?.let(::whole) ?: said ?: return nothing()
             unheard = 0
             end(Result.Final(text))
+        }
+
+        /** Some recognisers repeat what came before the pause, others don't. */
+        private fun whole(text: String): String {
+            val now = text.trim()
+            return if (before.isEmpty() || now.startsWith(before, ignoreCase = true)) now else "$before $now"
         }
 
         private fun nothing() {
@@ -167,6 +230,7 @@ class AndroidSpeechInput(
                     close()
                     listen(again)
                 }
+                finishing -> nothing()
                 microphone != null -> plain()
                 else -> {
                     recognizer?.destroy()
@@ -183,6 +247,12 @@ class AndroidSpeechInput(
     companion object {
         private const val TAG = "SpeechInput"
         const val NO_PERMISSION = "Allow the microphone to talk, or type instead."
+
+        /** Without a new word for this long, the user has finished. [VoiceGate] usually notices sooner. */
+        private const val PAUSE_MS = 2500L
+        private const val FIRST_WORD_MS = 10_000L
+        private const val CATCH_UP_MS = 700L
+        private const val ANSWER_MS = 2500L
 
         /** ERROR_LANGUAGE_NOT_SUPPORTED and ERROR_LANGUAGE_UNAVAILABLE. */
         private val MISSING_LANGUAGE = setOf(12, 13)

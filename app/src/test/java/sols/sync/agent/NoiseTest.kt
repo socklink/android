@@ -123,4 +123,28 @@ class NoiseTest {
         for (i in RATE * 2 until RATE * 2 + RATE / 20) sound[i] = (random.nextFloat() * 2 - 1) * 20000
         assertEquals(VoiceGate.End.NOTHING, listen(sound).second)
     }
+
+    /** A microphone gives nothing at all for its first moments. */
+    @Test
+    fun aMicrophoneThatStartsSilentDoesNotKeepListening() {
+        for (noise in listOf(100f, 400f, 1500f)) {
+            val speech = voice(20f, 1.5f, 3.5f)
+            val sound = fan(speech.size, noise).let { n -> FloatArray(n.size) { if (it < RATE * 3 / 10) 0f else n[it] + speech[it] } }
+            val (_, end, at) = listen(sound)
+            println("silent start, noise $noise: $end at $at s")
+            assertTrue("noise $noise: $end at $at", end == VoiceGate.End.SPOKEN && at in 5.5f..7f)
+        }
+    }
+
+    /** Someone turns on a fan, or music starts, while the user speaks. */
+    @Test
+    fun noiseThatStartsMeanwhileDoesNotKeepListening() {
+        for (noise in listOf(200f, 800f)) {
+            val speech = voice(20f, 1f, 3f)
+            val sound = fan(speech.size, noise).let { n -> FloatArray(n.size) { n[it] * (if (it < 2 * RATE) .03f else 1f) + speech[it] } }
+            val (_, end, at) = listen(sound)
+            println("noise $noise starts at 2 s: $end at $at s")
+            assertTrue("noise $noise: $end at $at", end == VoiceGate.End.SPOKEN && at in 5f..8f)
+        }
+    }
 }

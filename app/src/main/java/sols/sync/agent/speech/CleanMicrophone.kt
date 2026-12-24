@@ -73,6 +73,7 @@ internal class CleanMicrophone(
     private val main = Handler(Looper.getMainLooper())
 
     @Volatile private var open = true
+    @Volatile private var listening = true
 
     /** Whether somebody clearly spoke. */
     @Volatile var spoke = false
@@ -88,7 +89,11 @@ internal class CleanMicrophone(
             val bytes = ByteArray(block.size * 2)
             try {
                 ParcelFileDescriptor.AutoCloseOutputStream(write).use { out ->
-                    while (open && source.read(block)) {
+                    var started = false
+                    while (open && listening && source.read(block)) {
+                        // At first many microphones give only zeros, which would pass for a very quiet room.
+                        started = started || block.any { it !in -1..1 }
+                        if (!started) continue
                         block.copyInto(plain)
                         filter?.clean(block)
                         for (i in block.indices) {
@@ -111,6 +116,11 @@ internal class CleanMicrophone(
             }
             main.post { if (open) onEnd() }
         }
+    }
+
+    /** No more sound; what the recogniser already has stays readable. */
+    fun finish() {
+        listening = false
     }
 
     override fun close() {

@@ -1,7 +1,6 @@
 package sols.sync.agent.speech
 
 import kotlin.math.log10
-import kotlin.math.max
 
 /**
  * Tells speech from a steady background by loudness, and notices when someone has finished
@@ -16,7 +15,9 @@ class VoiceGate {
     /** Whether somebody has spoken. */
     var spoke = false; private set
 
-    private var floor = Float.NaN
+    /** The loudness of the last two seconds without its quick ups and downs. */
+    private val recent = FloatArray(MEMORY_MS / MS) { Float.MAX_VALUE }
+    private var steady = Float.NaN
     private var voiced = 0
     private var quiet = 0
     private var blocks = 0
@@ -29,11 +30,11 @@ class VoiceGate {
         blocks++
         // The filter's first blocks are still empty and say nothing about the room.
         if (blocks <= WARM_UP) return null
-        floor = when {
-            floor.isNaN() -> loud.coerceIn(FLOOR_LOW, FLOOR_HIGH)
-            loud < floor -> max(floor + (loud - floor) * .2f, FLOOR_LOW)
-            else -> floor + RISE
-        }
+        steady = if (steady.isNaN()) loud else steady + (loud - steady) * .2f
+        recent[blocks % recent.size] = steady
+        // Speech has gaps, a room doesn't: the quietest moment is the room. As it is a recent one,
+        // noise that starts later is taken for speech for two seconds at most.
+        val floor = recent.min().coerceIn(FLOOR_LOW, FLOOR_HIGH)
         val above = loud - floor
         level = ((above - 4) / 32).coerceIn(0f, 1f)
         if (above > ABOVE) {
@@ -60,7 +61,7 @@ class VoiceGate {
         private const val FLOOR_LOW = 18f
         private const val FLOOR_HIGH = 55f
         private const val ABOVE = 10f
-        private const val RISE = .035f
+        private const val MEMORY_MS = 2000
         private const val WARM_UP = 3
         const val SPEECH_MS = 160
         const val PAUSE_MS = 1400

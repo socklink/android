@@ -79,15 +79,15 @@ class NoisySpeech {
         }
     }
 
-    private class Recording(private val sound: ShortArray) : SoundSource {
+    private class Recording(private val sound: ShortArray, private val pace: Long = 500) : SoundSource {
         private var at = 0
         private val start = System.nanoTime()
         override fun read(block: ShortArray): Boolean {
             if (at + block.size > sound.size) return false
             sound.copyInto(block, 0, at, at + block.size)
             at += block.size
-            // Twice as fast as a microphone, to save time.
-            val wait = at * 500L / NoiseFilter.RATE - (System.nanoTime() - start) / 1_000_000
+            // Usually twice as fast as a microphone, to save time.
+            val wait = at * pace / NoiseFilter.RATE - (System.nanoTime() - start) / 1_000_000
             if (wait > 0) Thread.sleep(wait)
             return true
         }
@@ -134,5 +134,64 @@ class NoisySpeech {
             }
             log("least $least: $right of ${words.size * results.size} words | ${results.joinToString(" | ")}")
         }
+    }
+
+    private class Heard(val text: String, val partials: List<String>, val seconds: Float)
+
+    /** Plays [sound] at normal speed and measures from its start until the answer. */
+    private fun listen(sound: ShortArray): Heard {
+        val done = CountDownLatch(1)
+        val partials = java.util.Collections.synchronizedList(ArrayList<String>())
+        var text = "(stuck)"
+        lateinit var input: AndroidSpeechInput
+        val start = System.nanoTime()
+        tool.runOnMainSync {
+            input = AndroidSpeechInput(context) { Recording(sound, 1000) }
+            input.listen {
+                when (it) {
+                    is SpeechInput.Result.Partial -> { partials += it.text; return@listen }
+                    is SpeechInput.Result.Final -> text = it.text
+                    SpeechInput.Result.Silence -> text = "(silence)"
+                    is SpeechInput.Result.Problem -> text = "(problem: ${it.message})"
+                }
+                done.countDown()
+            }
+        }
+        done.await(16, TimeUnit.SECONDS)
+        val seconds = (System.nanoTime() - start) / 1e9f
+        tool.runOnMainSync { input.close() }
+        return Heard(text, partials.toList(), seconds)
+    }
+
+    /** Listening has to end by itself soon after the last word, in every kind of room. */
+    @Test
+    fun neverStuck() {
+        val one = speak("Open files and create a folder")
+        val two = speak("named summer trips")
+        fun at(seconds: Float, vararg parts: Pair<Float, FloatArray>) = FloatArray((seconds * NoiseFilter.RATE).toInt()).also { all ->
+            for ((from, part) in parts) part.forEachIndexed { i, v -> val x = (from * NoiseFilter.RATE).toInt() + i; if (x < all.size) all[x] += v * .5f }
+        }
+        val random = Random(5)
+        fun hiss(sound: FloatArray, loud: (Float) -> Float) = ShortArray(sound.size) {
+            (sound[it] + (random.nextFloat() * 2 - 1) * loud(it / NoiseFilter.RATE.toFloat())).coerceIn(-32768f, 32767f).toInt().toShort()
+        }
+        val length = one.size / NoiseFilter.RATE.toFloat()
+        val tests = mapOf(
+            "quiet room" to (hiss(at(18f, 1f to one)) { 20f } to 1 + length),
+            "microphone starts silent, loud room" to (hiss(at(18f, 1f to one)) { if (it < .4f) 0f else 500f } to 1 + length),
+            "noise starts while speaking" to (hiss(at(18f, 1f to one)) { if (it < 2) 20f else 700f } to 1 + length),
+            // The sound never gets quiet, as with a machine that hammers: only the words tell.
+            "loud knocking that never stops" to (hiss(at(18f, 1f to one)) { if (it * 3 % 1 < .4f) 2500f else 20f } to 1 + length),
+            "a pause of 1 second" to (hiss(at(18f, 1f to one, 2 + length to two)) { 20f } to 2 + length + two.size / NoiseFilter.RATE.toFloat()),
+        )
+        val late = ArrayList<String>()
+        for ((name, test) in tests) {
+            val heard = listen(test.first)
+            val after = heard.seconds - test.second
+            log("$name: \"${heard.text}\", $after s after the last word; ${heard.partials.takeLast(4)}")
+            if (after !in 0f..4f || heard.text.startsWith("(")) late += name
+            if ("pause" in name && !("open" in heard.text && "trip" in heard.text)) late += "$name: words lost"
+        }
+        assertTrue("stuck or not understood: $late", late.isEmpty())
     }
 }
