@@ -1,5 +1,6 @@
 package sols.sync.agent.desktop
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import sols.sync.SyncApp
@@ -10,7 +11,18 @@ import sols.sync.system.TrustedPeersStore
 class DesktopLink(private val app: SyncApp, private val deviceId: String) {
 
     /** Throws a [DesktopProblem] that says what the user can do. */
-    suspend fun open(): AgentChannel = withContext(Dispatchers.IO) {
+    suspend fun open(): AgentChannel {
+        var opened: AgentChannel? = null
+        try {
+            return withContext(Dispatchers.IO) { connect().also { opened = it } }
+        } catch (e: CancellationException) {
+            // Cancelled when it was just done: nobody else knows of it.
+            opened?.close()
+            throw e
+        }
+    }
+
+    private fun connect(): AgentChannel {
         val info = app.terminalInfos[deviceId]
         val live = app.discoveredCache[deviceId]
         if (info == null || live == null) throw DesktopProblem("Your computer is offline.")
@@ -21,7 +33,7 @@ class DesktopLink(private val app: SyncApp, private val deviceId: String) {
         try {
             socket.soTimeout = 10_000
             // The desktop keys its grant by this phone's id, which it sends as `username`.
-            AgentChannel(socket.getInputStream(), socket.getOutputStream(), socket).apply {
+            return AgentChannel(socket.getInputStream(), socket.getOutputStream(), socket).apply {
                 open(info.password.orEmpty(), info.username.orEmpty())
                 socket.soTimeout = 0
                 listen()

@@ -97,6 +97,26 @@ class AntigravityTest {
         }
     }
 
+    @Test
+    fun preparingAndTheRequestShareOneConversation() {
+        val called = ArrayList<String>()
+        val tools = "$TOOLS,\"antigravity_prepare\""
+        val computer = computer(tools) { m ->
+            called += m["tool"]!!.jsonPrimitive.content
+            listOf("""{"type":"result","id":${m["id"]},"ok":true,"text":"Fine."}""")
+        }
+        runBlocking { computer.prepare() }
+        assertEquals(Outcome.Done("Fine."), ask(computer))
+        assertEquals(listOf("antigravity_prepare", "antigravity"), called)
+    }
+
+    @Test
+    fun preparingNeverFailsLoudly() = runBlocking {
+        computer { throw AssertionError("An older computer is not asked") }.use { it.prepare() }
+        Antigravity { throw DesktopProblem("Your computer is offline.") }.prepare()
+        Antigravity { throw IllegalStateException() }.prepare()
+    }
+
     private companion object {
         const val TOOLS = "\"antigravity\",\"antigravity_status\",\"antigravity_sign_in\""
     }

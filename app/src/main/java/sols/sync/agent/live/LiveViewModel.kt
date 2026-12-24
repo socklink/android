@@ -70,6 +70,7 @@ class LiveViewModel(app: Application) : AndroidViewModel(app) {
             session = LiveSession(viewModelScope, input, output, ::notify, pausable = false) { approver, emit, _ ->
                 AntigravityAssistant(computer, approver, emit)
             }
+            viewModelScope.launch { computer.prepare() }
             return
         }
         val tools = DesktopTools(link, ScreenReader(), ScreenPointer(nano))

@@ -1,5 +1,8 @@
 package sols.sync.agent.antigravity
 
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -18,6 +21,7 @@ class Antigravity(private val connect: suspend () -> AgentChannel) : Closeable {
     data class Status(val installed: Boolean, val signedIn: Boolean, val version: String)
 
     private var channel: AgentChannel? = null
+    private val connecting = Mutex()
 
     /** Throws a [DesktopProblem] when it can't be told. */
     suspend fun status(): Status {
@@ -32,15 +36,31 @@ class Antigravity(private val connect: suspend () -> AgentChannel) : Closeable {
         if (!reply.ok) throw DesktopProblem(reply.text)
     }
 
+    /** Starts it ahead of the first request, which then doesn't have to wait. Nothing is lost if that fails. */
+    suspend fun prepare() {
+        try {
+            if (PREPARE in channel().hello.tools) call(PREPARE)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // The first request will tell what is wrong.
+        }
+    }
+
     suspend fun ask(request: String, approver: Approver, onStep: (JsonObject) -> Unit): AgentChannel.Reply =
         call("antigravity", buildJsonObject { put("prompt", request) }, approver) { (it["step"] as? JsonObject)?.let(onStep) }
 
     private suspend fun call(
         tool: String, args: JsonObject = JsonObject(emptyMap()), approver: Approver = NOBODY, onProgress: (JsonObject) -> Unit = {},
     ): AgentChannel.Reply {
-        val open = channel?.takeIf { it.isOpen } ?: connect().also { channel = it }
+        val open = channel()
         if (tool !in open.hello.tools) throw DesktopProblem(AgentChannel.UPDATE)
         return open.call(tool, args, onProgress, approver)
+    }
+
+    /** One at a time, so that a request during [prepare] doesn't connect twice. */
+    private suspend fun channel(): AgentChannel = connecting.withLock {
+        channel?.takeIf { it.isOpen } ?: connect().also { channel = it }
     }
 
     override fun close() {
@@ -49,6 +69,7 @@ class Antigravity(private val connect: suspend () -> AgentChannel) : Closeable {
     }
 
     private companion object {
+        const val PREPARE = "antigravity_prepare"
         val NOBODY = Approver { _, _ -> false }
     }
 }
