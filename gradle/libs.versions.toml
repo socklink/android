@@ -15,6 +15,7 @@ googleGmsGoogleServices = "4.4.4"
 firebaseAnalytics = "23.2.0"
 kotlinxSerializationJson = "1.6.3"
 mlkitGenaiPrompt = "1.0.0"
+mlkitGenaiSpeech = "1.0.0-beta1"
 mlkitTextRecognition = "16.0.1"
 
 [libraries]
@@ -33,6 +34,7 @@ firebase-analytics = { group = "com.google.firebase", name = "firebase-analytics
 kotlinx-serialization-json = { group = "org.jetbrains.kotlinx", name = "kotlinx-serialization-json", version.ref = "kotlinxSerializationJson" }
 
 mlkit-genai-prompt = { group = "com.google.mlkit", name = "genai-prompt", version.ref = "mlkitGenaiPrompt" }
+mlkit-genai-speech = { group = "com.google.mlkit", name = "genai-speech-recognition", version.ref = "mlkitGenaiSpeech" }
 mlkit-text-recognition = { group = "com.google.mlkit", name = "text-recognition", version.ref = "mlkitTextRecognition" }
 
 [plugins]

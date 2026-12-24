@@ -1,18 +1,25 @@
 package sols.sync
 
+import android.content.Intent
 import android.os.Bundle
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.util.Log
+import android.view.WindowManager
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import sols.sync.agent.speech.AndroidSpeechInput
+import sols.sync.agent.speech.NanoSpeechInput
 import sols.sync.agent.speech.NoiseFilter
 import sols.sync.agent.speech.SoundSource
 import sols.sync.agent.speech.SpeechInput
+import sols.sync.ui.MainActivity
 import java.io.File
 import java.util.Locale
 import java.util.concurrent.CountDownLatch
@@ -31,13 +38,13 @@ class NoisySpeech {
     private val context = tool.targetContext
     private fun log(text: String) { Log.i("NoisySpeech", text) }
 
-    private fun speak(text: String): FloatArray {
+    private fun speak(text: String, language: Locale = Locale.US): FloatArray {
         val ready = CountDownLatch(1)
         val done = CountDownLatch(1)
         val file = File(context.cacheDir, "voice.wav")
         val tts = TextToSpeech(context) { ready.countDown() }
         assertTrue(ready.await(15, TimeUnit.SECONDS))
-        tts.language = Locale.US
+        tts.language = language
         tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
             override fun onStart(id: String) {}
             override fun onDone(id: String) = done.countDown()
@@ -136,17 +143,76 @@ class NoisySpeech {
         }
     }
 
+    /**
+     * Android's recogniser against Gemini Nano's, on things people ask for, in an American and an
+     * Indian voice. Gemini Nano only answers an app that is on the screen. The sound plays at normal
+     * speed, so pick a part with the arguments voices, db, kinds and count to keep it short.
+     */
+    @Test
+    fun nanoAgainstAndroid() {
+        val main = tool.startActivitySync(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        main.runOnUiThread { main.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
+        val india = Locale.forLanguageTag("en-IN")
+        fun list(name: String, default: String) = (InstrumentationRegistry.getArguments().getString(name) ?: default).split(",")
+        val kinds = list("kinds", "android,nano en-IN,nano en-US")
+        try {
+            for (voice in list("voices", "en-US,en-IN").map(Locale::forLanguageTag)) {
+                val sounds = SAID.take(list("count", "8")[0].toInt()).map { it to speak(it, voice) }
+                for (db in list("db", "quiet,8").map { it.toFloatOrNull() }) for (kind in kinds) {
+                    var right = 0
+                    var all = 0
+                    var slow = 0f
+                    for ((said, sound) in sounds) {
+                        val heard = hearWith(kind, room(sound, db, 3), if ("IN" in kind) india else Locale.US)
+                        val words = plain(said)
+                        val left = plain(heard.text).toMutableList()
+                        right += words.count { left.remove(it) }
+                        all += words.size
+                        slow += heard.seconds - 1 - sound.size / NoiseFilter.RATE.toFloat()
+                        log("  $kind, $voice voice, $db dB: \"$said\" -> \"${heard.text}\" after ${heard.partials.size} partials")
+                    }
+                    log("$kind, $voice voice, ${db ?: "quiet"} dB: $right of $all words, ${slow / sounds.size} s after the last word")
+                }
+            }
+            if (list("empty", "no")[0] == "yes") for (kind in kinds) for (loud in listOf(20f, 700f)) {
+                val random = Random(9)
+                val empty = ShortArray(12 * NoiseFilter.RATE) { ((random.nextFloat() * 2 - 1) * loud).toInt().toShort() }
+                log("$kind, nobody speaks, noise $loud: ${hearWith(kind, empty, Locale.US).text}")
+            }
+        } finally {
+            main.finish()
+        }
+    }
+
+    private fun plain(text: String) = text.lowercase().replace(Regex("[^a-z0-9 ]"), "").split(" ").filter { it.isNotEmpty() }
+
+    private fun hearWith(kind: String, sound: ShortArray, language: Locale): Heard {
+        if (kind == "android") return listen(sound)
+        lateinit var nano: NanoSpeechInput
+        tool.runOnMainSync {
+            val nothing = object : SpeechInput {
+                override val level = MutableStateFlow(0f)
+                override fun listen(onResult: (SpeechInput.Result) -> Unit) = onResult(SpeechInput.Result.Problem("fell back"))
+                override fun stop() {}
+                override fun close() {}
+            }
+            nano = NanoSpeechInput(context, nothing, languages = listOf(language)) { Recording(sound, 1000) }
+        }
+        runBlocking { withTimeoutOrNull(120_000) { nano.ready() } }
+        return listen(sound) { nano }
+    }
+
     private class Heard(val text: String, val partials: List<String>, val seconds: Float)
 
     /** Plays [sound] at normal speed and measures from its start until the answer. */
-    private fun listen(sound: ShortArray): Heard {
+    private fun listen(sound: ShortArray, with: () -> SpeechInput = { AndroidSpeechInput(context) { Recording(sound, 1000) } }): Heard {
         val done = CountDownLatch(1)
         val partials = java.util.Collections.synchronizedList(ArrayList<String>())
         var text = "(stuck)"
-        lateinit var input: AndroidSpeechInput
+        lateinit var input: SpeechInput
         val start = System.nanoTime()
         tool.runOnMainSync {
-            input = AndroidSpeechInput(context) { Recording(sound, 1000) }
+            input = with()
             input.listen {
                 when (it) {
                     is SpeechInput.Result.Partial -> { partials += it.text; return@listen }
@@ -165,7 +231,16 @@ class NoisySpeech {
 
     /** Listening has to end by itself soon after the last word, in every kind of room. */
     @Test
-    fun neverStuck() {
+    fun neverStuck() = endsInTime("android")
+
+    @Test
+    fun nanoNeverStuck() {
+        val main = tool.startActivitySync(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        main.runOnUiThread { main.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
+        try { endsInTime("nano en-US") } finally { main.finish() }
+    }
+
+    private fun endsInTime(kind: String) {
         val one = speak("Open files and create a folder")
         val two = speak("named summer trips")
         fun at(seconds: Float, vararg parts: Pair<Float, FloatArray>) = FloatArray((seconds * NoiseFilter.RATE).toInt()).also { all ->
@@ -186,12 +261,25 @@ class NoisySpeech {
         )
         val late = ArrayList<String>()
         for ((name, test) in tests) {
-            val heard = listen(test.first)
+            val heard = hearWith(kind, test.first, Locale.US)
             val after = heard.seconds - test.second
             log("$name: \"${heard.text}\", $after s after the last word; ${heard.partials.takeLast(4)}")
             if (after !in 0f..4f || heard.text.startsWith("(")) late += name
-            if ("pause" in name && !("open" in heard.text && "trip" in heard.text)) late += "$name: words lost"
+            if ("pause" in name && !("open" in heard.text.lowercase() && "trip" in heard.text.lowercase())) late += "$name: words lost"
         }
         assertTrue("stuck or not understood: $late", late.isEmpty())
+    }
+
+    private companion object {
+        val SAID = listOf(
+            "Open files and create a folder named summer trips",
+            "Which files in my downloads are bigger than 100 megabytes",
+            "Close this window and open Firefox",
+            "Turn the volume down a little",
+            "Search for the invoice from last week",
+            "Take a screenshot and send it to my phone",
+            "Install the updates and restart the computer",
+            "Open the terminal and check the disk space",
+        )
     }
 }
