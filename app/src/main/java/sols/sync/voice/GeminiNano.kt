@@ -6,7 +6,12 @@ import android.graphics.Bitmap
 import android.os.Build
 import android.util.Log
 import com.google.mlkit.genai.common.DownloadStatus
+import com.google.mlkit.genai.common.ExperimentalGenAiApi
 import com.google.mlkit.genai.common.FeatureStatus
+import com.google.mlkit.genai.common.FunctionCall
+import com.google.mlkit.genai.prompt.Feature
+import com.google.mlkit.genai.prompt.SystemInstruction
+import com.google.mlkit.genai.schema.tools.FunctionDeclaration
 import com.google.mlkit.genai.prompt.GenerateContentRequest
 import com.google.mlkit.genai.prompt.GenerateContentResponse
 import com.google.mlkit.genai.prompt.Generation
@@ -185,6 +190,31 @@ class GeminiNano(context: Context) {
             }
         }
         return m.generateContent(generateContentRequest(TextPart(prompt)) { tune() }).text()
+    }
+
+    /** How many tokens a request and its answer may have together. */
+    suspend fun tokenLimit(): Int = runCatching { model?.getTokenLimit() }.getOrNull()?.takeIf { it > 0 } ?: 4000
+
+    private var toolsOffered: Pair<NanoModel, Boolean>? = null
+
+    /** Whether the model in use has function calling. */
+    @OptIn(ExperimentalGenAiApi::class)
+    suspend fun callsTools(): Boolean {
+        toolsOffered?.takeIf { it.first == selected }?.let { return it.second }
+        val offered = runCatching { model?.getAvailableFeatures()?.contains(Feature.FUNCTION_CALLING) }.getOrNull() ?: return false
+        toolsOffered = selected to offered
+        return offered
+    }
+
+    /** Lets the model choose one of [tools]. Null when it answered in words instead. */
+    @OptIn(ExperimentalGenAiApi::class)
+    suspend fun call(instructions: String, tools: List<FunctionDeclaration>, prompt: String, image: Bitmap?): FunctionCall? {
+        val m = model ?: error("Gemini Nano is not available")
+        val system = SystemInstruction(instructions)
+        val setup: GenerateContentRequest.Builder.() -> Unit = { tune(); setTools(tools) }
+        val request = if (image != null && acceptsImages) generateContentRequest(system, ImagePart(image), TextPart(prompt), setup)
+        else generateContentRequest(system, TextPart(prompt), setup)
+        return m.generateContent(request).candidates.firstOrNull()?.functionCalls?.firstOrNull()
     }
 
     private fun GenerateContentRequest.Builder.tune() {
