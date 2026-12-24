@@ -135,7 +135,9 @@ class TypeSheet : LiveSheet(R.layout.sheet_type) {
         input.setOnEditorActionListener { _, id, _ -> (id == EditorInfo.IME_ACTION_SEND).also { if (it) submit() } }
         send.setOnClickListener { submit() }
         ViewCompat.setOnApplyWindowInsetsListener(view) { v, insets ->
-            v.updatePadding(bottom = insets.getInsets(WindowInsetsCompat.Type.ime() or WindowInsetsCompat.Type.systemBars()).bottom)
+            // The window already ends at the keyboard.
+            val typing = insets.isVisible(WindowInsetsCompat.Type.ime())
+            v.updatePadding(bottom = if (typing) 0 else insets.getInsets(WindowInsetsCompat.Type.systemBars()).bottom)
             insets
         }
         (dialog as? BottomSheetDialog)?.behavior?.apply { state = BottomSheetBehavior.STATE_EXPANDED; skipCollapsed = true }

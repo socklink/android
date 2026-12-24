@@ -34,8 +34,9 @@ class NanoBrain(private val nano: GeminiNano) : Brain {
         val image = request.image?.small()
         if (callsTools()) {
             try {
-                return guarded { nano.call(NanoTools.instructions(request.agent), NanoTools.declare(request.agent.tools), request.prompt, image) }
-                    ?.let(NanoTools::read)
+                guarded { nano.call(NanoTools.instructions(request.agent), NanoTools.declare(request.agent.tools), request.prompt, image) }
+                    ?.let(NanoTools::read)?.let { return it }
+                // It answered in words. Asking for JSON gets an action out of it.
             } catch (e: GenAiException) {
                 if (e.errorCode !in setOf(GenAiException.ErrorCode.NOT_SUPPORTED, GenAiException.ErrorCode.REQUEST_PROCESSING_ERROR, GenAiException.ErrorCode.FEATURE_NOT_FOUND)) throw e
                 AppLog.w(TAG, "function calling failed, using JSON", e)

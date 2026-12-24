@@ -123,6 +123,16 @@ class AgentTaskTest {
         assertTrue("GOAL: find the red folder" in brain.decisions[3].prompt)
     }
 
+    /** Gemini Nano answered "click element 1" to a picture without a list, on a Pixel 10. */
+    @Test
+    fun anInventedElementIsNeverPressed() = runBlocking {
+        val brain = FakeBrain(call(Tool.CLICK, "element" to "1"), call(Tool.CLICK, "target" to "gear"), finish("ok"))
+        val desktop = FakeDesktop().apply { picture = Picture }
+        supervisor(brain, desktop).handle("change the colour of the page")
+        assertTrue("describe the target in words" in brain.decisions[1].prompt)
+        assertEquals(listOf(call(Tool.CLICK, "target" to "gear")), desktop.calls)
+    }
+
     @Test
     fun aLongPromptIsShortenedAndAWrongAnswerExplained() = runBlocking {
         val brain = FakeBrain(call(Tool.CLICK, "element" to "99"), finish("ok")).apply { tooLong = 1 }

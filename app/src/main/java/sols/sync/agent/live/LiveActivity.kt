@@ -52,9 +52,10 @@ class LiveActivity : AppCompatActivity() {
     private lateinit var type: View
 
     private val permission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        live.send(if (live.session.state.value.log.isEmpty() && live.session.state.value.phase == Phase.PAUSED) LiveEvent.Opened else LiveEvent.MicTapped)
         // Android no longer shows its question after two refusals.
         refused = !granted && !shouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO)
+        val state = live.session.state.value
+        live.send(if (state.log.isEmpty() && state.phase == Phase.PAUSED) LiveEvent.Opened else LiveEvent.MicTapped)
     }
     private var refused = false
 

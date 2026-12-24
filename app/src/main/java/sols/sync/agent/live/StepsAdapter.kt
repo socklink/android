@@ -59,7 +59,7 @@ class StepsAdapter : ListAdapter<LogItem, RecyclerView.ViewHolder>(Diff) {
     private fun bind(h: StepCard, step: LogItem.Step) {
         h.title.text = step.title
         h.detail.text = step.detail
-        h.detail.isVisible = step.detail.isNotBlank()
+        h.detail.isVisible = step.detail.isNotBlank() && step.detail != step.title
         h.progress.isVisible = step.state == State.RUNNING
         h.icon.isVisible = step.state != State.RUNNING
         val (icon, label, color) = when (step.state) {

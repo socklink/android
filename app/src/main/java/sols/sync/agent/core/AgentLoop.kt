@@ -70,6 +70,11 @@ class AgentLoop(
 
     private fun unknownElement(call: ToolCall, task: Task): String? {
         val element = call.element ?: return null
-        return if (task.seen?.elements.orEmpty().any { it.id == element }) null else "there is no element $element"
+        val elements = task.seen?.elements.orEmpty()
+        return when {
+            elements.any { it.id == element } -> null
+            elements.isEmpty() -> "there is no ELEMENTS list here; leave element out and describe the target in words"
+            else -> "there is no element $element"
+        }
     }
 }
